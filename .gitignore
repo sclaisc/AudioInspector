@@ -1,0 +1,22 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# macOS build artifacts & app bundle
+macos/.build/
+macos/AudioInspector.app/
+macos/icon/make_icon
+*.app/
+
+# Windows / Python venv & build artifacts
+windows/.venv/
+windows/dist/
+windows/build/
+windows/*.spec
+__pycache__/
+*.py[cod]
+
+# Release archives (upload to GitHub Releases instead)
+releases/
+*.zip
+*.dmg

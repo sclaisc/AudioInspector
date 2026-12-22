@@ -1,0 +1,69 @@
+# Audio Inspector
+
+跨平台音訊規格與假 Hi-Res 檢測工具（macOS / Windows）。拖入音樂檔或資料夾即可檢視技術規格、內嵌標籤（含亂碼警告）、頻譜圖（標示 CD 22.05 kHz 界線），並進行假 Hi-Res 與有損來源轉檔的啟發式判斷。
+
+A cross-platform audio specification & fake Hi-Res inspection tool for macOS and Windows. Drag and drop audio files or folders to inspect technical specs, embedded tags (with mojibake detection), spectrogram (with a CD 22.05 kHz marker), and heuristic fake Hi-Res / lossy-transcode checks.
+
+---
+
+## 功能特色 / Features
+
+- 拖放多個音訊檔或整個資料夾（背景雙執行緒排隊分析，清除時自動取消排隊）
+  / Drag and drop multiple files or folders (background queue with 2 worker threads and instant cancel on clear)
+- 技術規格檢測：格式、取樣率、宣稱與實際有效位元深度、聲道、時長、檔案大小、平均位元率、峰值、頻譜上限
+  / Technical specs: container/codec, sample rate, declared & effective bit depth, channels, duration, file size, average bitrate, peak dBFS, frequency ceiling
+- 內嵌標籤讀取與疑似亂碼（Mojibake）提示
+  / Embedded tag viewer with possible mojibake warning
+- 頻譜圖視覺化，超過 CD 頻寬時標出 `CD 22.05k` 參考線
+  / Spectrogram visualization with a `CD 22.05k` reference line for Hi-Res files
+- 啟發式判斷：真 Hi-Res、規格正常、疑似假 Hi-Res（升頻／16-bit 補零）、疑似有損來源轉檔、有損格式
+  / Heuristic verdict: genuine Hi-Res, normal specs, suspected fake Hi-Res (upsampled / zero-padded 16-bit), suspected lossy transcode, or lossy format
+- **Windows 版額外支援 / Windows Extras**：
+  - Light / Dark 深淺色模式切換（同步 Windows 標題列並自動記憶）
+  - 繁體中文 / English 雙語介面即時切換（自動記憶偏好設定）
+
+## 支援格式 / Supported Formats
+
+| 平台 / Platform | 支援格式 / Formats | 解碼方式 / Backend |
+| --- | --- | --- |
+| **macOS** | FLAC, WAV, AIFF, ALAC/M4A, MP3, AAC, CAF, MP4 | 原生 AVFoundation + 自訂 FLAC 讀取（無需 FFmpeg） |
+| **Windows** | FLAC（含 32-bit/96kHz+）, WAV, AIFF, ALAC/M4A, MP3, AAC, MP4, OGG, Opus | 內建 `soundfile` + `PyAV`（無需額外安裝 FFmpeg） |
+
+## 專案結構 / Repository Structure
+
+```text
+AudioInspector/
+├── README.md
+├── .gitignore
+├── macos/               # SwiftUI macOS App (Package.swift, Sources/, icon/, build.sh)
+└── windows/             # PySide6 Windows App (app.py, analyzer.py, requirements.txt, *.bat, app_icon.*)
+```
+
+## 下載執行檔 / Downloads
+
+預先編譯的執行檔請至 GitHub **Releases** 頁面下載：
+Pre-built binaries are available on the GitHub **Releases** page:
+
+- **macOS**：`AudioInspector-macOS.zip`（解壓後拖入 Applications 使用；適用於 macOS 13+ Apple Silicon）
+- **Windows**：`AudioInspector-Windows.exe`（單一獨立執行檔，免安裝 Python / FFmpeg）
+
+## 從原始碼建置 / Build from Source
+
+### macOS（需要 macOS 13+ 與 Swift / Xcode Command Line Tools）
+
+```bash
+./macos/build.sh
+```
+
+完成後會在 `macos/AudioInspector.app` 產生應用程式（預設目標為 `arm64-apple-macos13.0`）。
+
+### Windows（需要 Python 3.10+）
+
+- **直接執行 / Run directly**：雙擊 `windows\run.bat`（首次會自動建立 `.venv` 並安裝相依套件）。
+- **打包成 `.exe` / Build standalone executable**：雙擊 `windows\build_exe.bat`，完成後會輸出至 `windows\dist\AudioInspector.exe`。
+
+## 注意事項 / Notes
+
+> 頻譜與位元深度判斷為啟發式分析，僅供參考；本身頻寬有限的錄音（如老錄音）可能會被誤判。
+>
+> Heuristic spectral analysis is for reference only; recordings with naturally limited bandwidth (e.g., vintage recordings) may trigger false positives.
