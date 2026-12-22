@@ -1,5 +1,12 @@
 # Audio Inspector
 
+<p align="center">
+  <img width="49%" alt="AudioInspector Screenshot 1" src="https://github.com/user-attachments/assets/ed9d0200-5c0e-423b-abbe-984f5ba0ac62" />
+  <img width="49%" alt="AudioInspector Screenshot 2" src="https://github.com/user-attachments/assets/42be566d-9660-47e3-aec7-56bd62f5b163" />
+</p>
+
+
+
 跨平台音訊規格與假 Hi-Res 檢測工具（macOS / Windows）。拖入音樂檔或資料夾即可檢視技術規格、內嵌標籤（含亂碼警告）、頻譜圖（標示 CD 22.05 kHz 界線），並進行假 Hi-Res 與有損來源轉檔的啟發式判斷。
 
 A cross-platform audio specification & fake Hi-Res inspection tool for macOS and Windows. Drag and drop audio files or folders to inspect technical specs, embedded tags (with mojibake detection), spectrogram (with a CD 22.05 kHz marker), and heuristic fake Hi-Res / lossy-transcode checks.
