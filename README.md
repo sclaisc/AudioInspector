@@ -48,6 +48,23 @@ Pre-built binaries are available on the GitHub **Releases** page:
 - **macOS**：`AudioInspector-macOS.zip`（解壓後拖入 Applications 使用；適用於 macOS 13+ Apple Silicon）
 - **Windows**：`AudioInspector-Windows.exe`（單一獨立執行檔，免安裝 Python / FFmpeg）
 
+### 首次開啟提示 / First-Launch Security Warnings
+
+因為未購買付費開發者簽章／公證憑證，首次開啟從瀏覽器下載的執行檔可能會被系統安全性機制攔截（僅需操作一次）：
+Because the pre-built binaries are not signed with paid developer certificates, your OS may block the first launch (one-time step):
+
+- **macOS（Gatekeeper：「無法驗證」/ "Apple could not verify"）**
+  - **方法一（系統設定）**：先按「完成」，開啟 **系統設定 → 隱私權與安全性（私隱與保安）** → 往下捲找到「已阻擋『AudioInspector』」→ 點 **仍要打開**。
+    / Click **Done**, open **System Settings → Privacy & Security**, scroll down to `"AudioInspector" was blocked`, and click **Open Anyway**.
+  - **方法二（終端機移除下載隔離標記）**：
+    ```bash
+    xattr -cr /path/to/AudioInspector.app
+    ```
+  - *(若本機自行執行 `./macos/build.sh` 編譯則不會觸發此提示 / Building locally with `./macos/build.sh` avoids this prompt.)*
+- **Windows（SmartScreen）**
+  - 若出現藍色的「Windows 已保護您的電腦」畫面，點選 **其他資訊** → **仍要執行**。
+    / If the "Windows protected your PC" prompt appears, click **More info** → **Run anyway**.
+
 ## 從原始碼建置 / Build from Source
 
 ### macOS（需要 macOS 13+ 與 Swift / Xcode Command Line Tools）
