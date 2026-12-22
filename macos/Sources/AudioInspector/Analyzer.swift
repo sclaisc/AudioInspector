@@ -3,17 +3,27 @@ import AVFoundation
 import Accelerate
 import CoreGraphics
 
+enum AppLanguage: String {
+    case zh, en
+}
+
 enum Verdict {
     case genuine, standard, fakeHiRes, lossyTranscode, lossyFormat
-    var title: String {
-        switch self {
-        case .genuine: return "看起來是真 Hi-Res"
-        case .standard: return "規格正常"
-        case .fakeHiRes: return "疑似假 Hi-Res"
-        case .lossyTranscode: return "疑似有損來源轉檔"
-        case .lossyFormat: return "有損格式"
+    func localizedTitle(_ lang: AppLanguage) -> String {
+        switch (self, lang) {
+        case (.genuine, .zh): return "看起來是真 Hi-Res"
+        case (.genuine, .en): return "Likely Genuine Hi-Res"
+        case (.standard, .zh): return "規格正常"
+        case (.standard, .en): return "Normal Specs"
+        case (.fakeHiRes, .zh): return "疑似假 Hi-Res"
+        case (.fakeHiRes, .en): return "Suspected Fake Hi-Res"
+        case (.lossyTranscode, .zh): return "疑似有損來源轉檔"
+        case (.lossyTranscode, .en): return "Suspected Lossy Transcode"
+        case (.lossyFormat, .zh): return "有損格式"
+        case (.lossyFormat, .en): return "Lossy Format"
         }
     }
+    var title: String { localizedTitle(.zh) }
     var icon: String {
         switch self {
         case .genuine: return "checkmark.seal.fill"
@@ -46,9 +56,48 @@ struct AudioReport {
     var spectrogram: CGImage?
     var tags: [(String, String)] = []
     var tagSuspect: Bool = false
+    var lossy: Bool = false
+    var fullBand: Bool = false
 }
 
-struct AnalyzeError: Error { var msg: String }
+enum AnalyzeErrorCode {
+    case unsupportedFormat, noAudioData, fftInitFailed, noAudioSamples, unknown
+}
+
+struct AnalyzeError: Error {
+    var code: AnalyzeErrorCode = .unknown
+    var detail: String = ""
+    var msg: String
+
+    init(msg: String, code: AnalyzeErrorCode = .unknown, detail: String = "") {
+        self.code = code
+        self.detail = detail
+        self.msg = msg
+    }
+
+    init(code: AnalyzeErrorCode, detail: String = "") {
+        self.code = code
+        self.detail = detail
+        self.msg = Self.format(code: code, detail: detail, lang: .zh)
+    }
+
+    static func format(code: AnalyzeErrorCode, detail: String, lang: AppLanguage) -> String {
+        switch code {
+        case .unsupportedFormat:
+            return lang == .en
+                ? "Unable to read (unsupported format?): \(detail)"
+                : "無法讀取（不支援的格式？）：\(detail)"
+        case .noAudioData:
+            return lang == .en ? "File contains no audio data" : "檔案沒有音訊資料"
+        case .fftInitFailed:
+            return lang == .en ? "FFT initialization failed" : "FFT 初始化失敗"
+        case .noAudioSamples:
+            return lang == .en ? "Unable to decode audio samples" : "無法取得音訊樣本"
+        case .unknown:
+            return detail.isEmpty ? (lang == .en ? "Analysis failed" : "分析失敗") : detail
+        }
+    }
+}
 
 enum Analyzer {
     static let fftN = 8192
@@ -113,16 +162,135 @@ enum Analyzer {
             }
         }
         let map: [(String, [String])] = [
-            ("曲名", ["TITLE", "TIT2", "©NAM", "NAM"]), ("演出者", ["ARTIST", "TPE1", "©ART", "ART"]),
-            ("專輯", ["ALBUM", "TALB", "ALBUMNAME", "©ALB", "ALB"]), ("專輯演出者", ["ALBUMARTIST", "ALBUM ARTIST", "TPE2", "AART"]),
-            ("音軌", ["TRACKNUMBER", "TRACK", "TRCK", "TRKN"]), ("碟號", ["DISCNUMBER", "DISC", "TPOS", "DISK"]),
-            ("日期", ["DATE", "YEAR", "TDRC", "TYER", "CREATIONDATE", "©DAY", "DAY"]), ("類型", ["GENRE", "TCON", "TYPE", "©GEN"]),
-            ("作曲", ["COMPOSER", "TCOM", "©WRT"])]
+            ("title", ["TITLE", "TIT2", "©NAM", "NAM"]), ("artist", ["ARTIST", "TPE1", "©ART", "ART"]),
+            ("album", ["ALBUM", "TALB", "ALBUMNAME", "©ALB", "ALB"]), ("album_artist", ["ALBUMARTIST", "ALBUM ARTIST", "TPE2", "AART"]),
+            ("track", ["TRACKNUMBER", "TRACK", "TRCK", "TRKN"]), ("disc", ["DISCNUMBER", "DISC", "TPOS", "DISK"]),
+            ("date", ["DATE", "YEAR", "TDRC", "TYER", "CREATIONDATE", "©DAY", "DAY"]), ("genre", ["GENRE", "TCON", "TYPE", "©GEN"]),
+            ("composer", ["COMPOSER", "TCOM", "©WRT"])]
         var out: [(String, String)] = []
         for (label, keys) in map {
             if let hit = raw.first(where: { keys.contains($0.0) && !$0.1.isEmpty }) { out.append((label, hit.1)) }
         }
         return out
+    }
+
+    static func tagLabel(_ key: String, lang: AppLanguage) -> String {
+        switch (key, lang) {
+        case ("title", .zh): return "曲名"
+        case ("title", .en): return "Title"
+        case ("artist", .zh): return "演出者"
+        case ("artist", .en): return "Artist"
+        case ("album", .zh): return "專輯"
+        case ("album", .en): return "Album"
+        case ("album_artist", .zh): return "專輯演出者"
+        case ("album_artist", .en): return "Album Artist"
+        case ("track", .zh): return "音軌"
+        case ("track", .en): return "Track"
+        case ("disc", .zh): return "碟號"
+        case ("disc", .en): return "Disc"
+        case ("date", .zh): return "日期"
+        case ("date", .en): return "Date"
+        case ("genre", .zh): return "類型"
+        case ("genre", .en): return "Genre"
+        case ("composer", .zh): return "作曲"
+        case ("composer", .en): return "Composer"
+        default: return key
+        }
+    }
+
+    static func formatFindings(for r: AudioReport, lang: AppLanguage) -> [String] {
+        let codec = r.codec
+        let sr = r.sampleRate
+        let nyq = sr / 2
+        let declared = r.declaredBits
+        let effBits = r.effectiveBits
+        let cutoff = r.cutoffHz ?? nyq
+        let slope = r.cutoffSlopeDB
+        let isLossy = r.lossy || r.verdict == .lossyFormat
+        let claimsHiRes = sr > 48000 || (declared ?? 0) >= 24
+
+        let cutK = cutoff / 1000
+        let cutKStr = String(format: "%.1f", cutK)
+        let srKStr = String(format: "%.1f", sr / 1000)
+        let nyqKStr = String(format: "%.1f", nyq / 1000)
+        let slopeStr = String(format: "%.0f", slope ?? 0)
+
+        var findings: [String] = []
+        var bad = false
+
+        if isLossy {
+            if lang == .en {
+                findings.append("\(codec) is a lossy compressed format and not Hi-Res.")
+                findings.append("Effective frequency ceiling is around \(cutKStr) kHz.")
+            } else {
+                findings.append("\(codec) 為有損壓縮格式，不屬於 Hi-Res。")
+                findings.append("頻譜有效上限約 \(cutKStr) kHz。")
+            }
+        } else {
+            if sr > 48000 && cutoff < 23000 {
+                bad = true
+                if lang == .en {
+                    findings.append("Sample rate is \(srKStr) kHz, but the spectrum cuts off around \(cutKStr) kHz — consistent with upsampling from a 44.1/48 kHz (CD or lossy) source.")
+                } else {
+                    findings.append("取樣率 \(srKStr) kHz，但頻譜在約 \(cutKStr) kHz 即截止 —— 與 44.1/48 kHz 來源（或 CD / 有損檔）升頻後的特徵相符。")
+                }
+            }
+            if cutoff < 20800 && (slope ?? 0) > 18 {
+                bad = true
+                if lang == .en {
+                    let guess = cutK < 17 ? "~128 kbps MP3/AAC" : (cutK < 19.5 ? "~192–256 kbps MP3/AAC" : "high-bitrate MP3/AAC")
+                    findings.append("Steep low-pass cutoff around \(cutKStr) kHz (slope \(slopeStr) dB), typical of lossy encoding (\(guess)).")
+                } else {
+                    let guess = cutK < 17 ? "約 128 kbps MP3/AAC" : (cutK < 19.5 ? "約 192–256 kbps MP3/AAC" : "高碼率 MP3/AAC")
+                    findings.append("約 \(cutKStr) kHz 處有陡峭的低通截止（斜率 \(slopeStr) dB），典型有損編碼特徵（\(guess)）。")
+                }
+            }
+            if let d = declared, d >= 24, let e = effBits, e <= 16 {
+                bad = true
+                if lang == .en {
+                    findings.append("Declared \(d)-bit, but only \(e) bits are actually used (lower bits are all zero) — zero-padded 16-bit content.")
+                } else {
+                    findings.append("宣稱 \(d) bit，但實際只用到 \(e) bit（低位元全為 0）—— 16 bit 內容補零而成。")
+                }
+            }
+            if !bad {
+                if claimsHiRes {
+                    if r.fullBand {
+                        if lang == .en {
+                            findings.append("Spectrum extends near Nyquist (\(nyqKStr) kHz) with no artificial cutoff.")
+                        } else {
+                            findings.append("頻譜延伸至接近 Nyquist（\(nyqKStr) kHz），沒有人為截止。")
+                        }
+                    } else {
+                        if lang == .en {
+                            findings.append("Spectrum extends to around \(cutKStr) kHz, beyond CD bandwidth, with no obvious upsampling cutoff.")
+                        } else {
+                            findings.append("頻譜延伸至約 \(cutKStr) kHz，超過 CD 頻寬，無明顯升頻截止。")
+                        }
+                    }
+                    if let d = declared, d >= 24, let e = effBits {
+                        if lang == .en {
+                            findings.append("Effective bit depth is approximately \(e) bit.")
+                        } else {
+                            findings.append("實際使用位元深度約 \(e) bit。")
+                        }
+                    }
+                } else {
+                    if lang == .en {
+                        findings.append("Spectrum extends to around \(cutKStr) kHz with no abnormal cutoff.")
+                    } else {
+                        findings.append("頻譜延伸至約 \(cutKStr) kHz，沒有異常截止。")
+                    }
+                }
+            }
+        }
+
+        if lang == .en {
+            findings.append("Note: Heuristic spectral analysis for reference only; recordings with naturally limited bandwidth (e.g., vintage recordings) may trigger false positives.")
+        } else {
+            findings.append("※ 為頻譜啟發式判斷，僅供參考；本身頻寬有限的錄音（如老錄音）可能誤判。")
+        }
+        return findings
     }
 
     static func looksGarbled(_ s: String) -> Bool {
@@ -154,7 +322,7 @@ enum Analyzer {
             codec = "FLAC"; declared = d.bps
         } else {
             let file: AVAudioFile
-            do { file = try AVAudioFile(forReading: url) } catch { throw AnalyzeError(msg: "無法讀取（不支援的格式？）：\(error.localizedDescription)") }
+            do { file = try AVAudioFile(forReading: url) } catch { throw AnalyzeError(code: .unsupportedFormat, detail: error.localizedDescription) }
             avFile = file
             let asbd = file.fileFormat.streamDescription.pointee
             sr = file.processingFormat.sampleRate
@@ -177,7 +345,7 @@ enum Analyzer {
             }
             if lossy { declared = nil }
         }
-        guard length > 0 else { throw AnalyzeError(msg: "檔案沒有音訊資料") }
+        guard length > 0 else { throw AnalyzeError(code: .noAudioData) }
         let duration = Double(length) / sr
 
         let readLen = Int(min(Int64(16384), length))
@@ -197,7 +365,7 @@ enum Analyzer {
 
         let n = fftN, half = n / 2
         let log2n = vDSP_Length(log2(Double(n)))
-        guard let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { throw AnalyzeError(msg: "FFT 初始化失敗") }
+        guard let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { throw AnalyzeError(code: .fftInitFailed) }
         defer { vDSP_destroy_fftsetup(setup) }
         var window = [Float](repeating: 0, count: n)
         vDSP_hann_window(&window, vDSP_Length(n), Int32(vDSP_HANN_NORM))
@@ -281,7 +449,7 @@ enum Analyzer {
             // silent track: fall back to all columns
             columns = allCols
         }
-        if columns.isEmpty { throw AnalyzeError(msg: "無法取得音訊樣本") }
+        if columns.isEmpty { throw AnalyzeError(code: .noAudioSamples) }
 
         // average spectrum per band (power mean)
         var bandsDB = [Float](repeating: -200, count: bands)
@@ -319,55 +487,40 @@ enum Analyzer {
         let bitrate = Double(size) * 8 / duration / 1000
 
         // verdict
-        var findings: [String] = []
         var verdict: Verdict = .standard
         let claimsHiRes = sr > 48000 || (declared ?? 0) >= 24
         var bad = false
         if lossy {
             verdict = .lossyFormat
-            findings.append("\(codec) 為有損壓縮格式，不屬於 Hi-Res。")
-            if let s = slope, cutoff < 21000 { _ = s }
-            findings.append(String(format: "頻譜有效上限約 %.1f kHz。", cutoff / 1000))
         } else {
-            let cutK = cutoff / 1000
             if sr > 48000 && cutoff < 23000 {
                 bad = true
-                findings.append(String(format: "取樣率 %.1f kHz，但頻譜在約 %.1f kHz 即截止 —— 與 44.1/48 kHz 來源（或 CD / 有損檔）升頻後的特徵相符。", sr / 1000, cutK))
             }
             if cutoff < 20800 && (slope ?? 0) > 18 {
                 bad = true
-                let guess = cutK < 17 ? "約 128 kbps MP3/AAC" : (cutK < 19.5 ? "約 192–256 kbps MP3/AAC" : "高碼率 MP3/AAC")
-                findings.append(String(format: "約 %.1f kHz 處有陡峭的低通截止（斜率 %.0f dB），典型有損編碼特徵（\(guess)）。", cutK, slope ?? 0))
-                if !(sr > 48000 && cutoff < 23000) { }
             }
             if let d = declared, d >= 24, let e = effBits, e <= 16 {
                 bad = true
-                findings.append("宣稱 \(d) bit，但實際只用到 \(e) bit（低位元全為 0）—— 16 bit 內容補零而成。")
             }
             if !bad {
-                if claimsHiRes {
-                    verdict = .genuine
-                    findings.append(fullBand ? String(format: "頻譜延伸至接近 Nyquist（%.1f kHz），沒有人為截止。", nyq / 1000) : String(format: "頻譜延伸至約 %.1f kHz，超過 CD 頻寬，無明顯升頻截止。", cutK))
-                    if let d = declared, d >= 24, let e = effBits { findings.append("實際使用位元深度約 \(e) bit。") }
-                } else {
-                    verdict = .standard
-                    findings.append(String(format: "頻譜延伸至約 %.1f kHz，沒有異常截止。", cutK))
-                }
+                verdict = claimsHiRes ? .genuine : .standard
             } else {
                 verdict = (claimsHiRes && ((sr > 48000 && cutoff < 23000) || (declared ?? 0) >= 24 && (effBits ?? 24) <= 16)) ? .fakeHiRes : .lossyTranscode
             }
         }
-        findings.append("※ 為頻譜啟發式判斷，僅供參考；本身頻寬有限的錄音（如老錄音）可能誤判。")
 
         let tags = readTags(url: url)
         // spectrogram image
         let img = makeSpectrogram(columns: allCols.count > 0 ? allCols : columns)
 
-        return AudioReport(fileName: url.lastPathComponent, path: url.path, container: ext, codec: codec,
-                           sampleRate: sr, channels: ch, declaredBits: declared, effectiveBits: effBits,
-                           duration: duration, fileSize: size, bitrateKbps: bitrate, peakDB: peakDB,
-                           cutoffHz: cutoff, cutoffSlopeDB: slope, verdict: verdict, findings: findings,
-                           bandsDB: bandsDB, spectrogram: img, tags: tags, tagSuspect: tags.contains { looksGarbled($0.1) })
+        var report = AudioReport(fileName: url.lastPathComponent, path: url.path, container: ext, codec: codec,
+                                 sampleRate: sr, channels: ch, declaredBits: declared, effectiveBits: effBits,
+                                 duration: duration, fileSize: size, bitrateKbps: bitrate, peakDB: peakDB,
+                                 cutoffHz: cutoff, cutoffSlopeDB: slope, verdict: verdict, findings: [],
+                                 bandsDB: bandsDB, spectrogram: img, tags: tags, tagSuspect: tags.contains { looksGarbled($0.1) },
+                                 lossy: lossy, fullBand: fullBand)
+        report.findings = formatFindings(for: report, lang: .zh)
+        return report
     }
 
     static let stops: [(Float, (Float, Float, Float))] = [

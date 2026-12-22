@@ -18,9 +18,10 @@ A cross-platform audio specification & fake Hi-Res inspection tool for macOS and
   / Spectrogram visualization with a `CD 22.05k` reference line for Hi-Res files
 - 啟發式判斷：真 Hi-Res、規格正常、疑似假 Hi-Res（升頻／16-bit 補零）、疑似有損來源轉檔、有損格式
   / Heuristic verdict: genuine Hi-Res, normal specs, suspected fake Hi-Res (upsampled / zero-padded 16-bit), suspected lossy transcode, or lossy format
-- **Windows 版額外支援 / Windows Extras**：
-  - Light / Dark 深淺色模式切換（同步 Windows 標題列並自動記憶）
-  - 繁體中文 / English 雙語介面即時切換（自動記憶偏好設定）
+- Light / Dark 深淺色模式切換（自動記憶偏好設定；Windows 同步標題列、macOS 同步系統外觀）
+  / Light / Dark mode toggle (persisted; syncs title bar on Windows and app appearance on macOS)
+- 繁體中文 / English 雙語介面即時切換（自動記憶偏好設定，涵蓋報告結論、標籤欄位與錯誤訊息）
+  / Instant Traditional Chinese / English UI switching (persisted; covers verdicts, findings, tag labels, and errors)
 
 ## 支援格式 / Supported Formats
 
