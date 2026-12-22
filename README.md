@@ -1,8 +1,8 @@
 # Audio Inspector
 
 <p align="center">
-  <img width="49%" alt="AudioInspector Screenshot 1" src="https://github.com/user-attachments/assets/ed9d0200-5c0e-423b-abbe-984f5ba0ac62" />
-  <img width="49%" alt="AudioInspector Screenshot 2" src="https://github.com/user-attachments/assets/42be566d-9660-47e3-aec7-56bd62f5b163" />
+  <img width="49%" alt="AudioInspector Screenshot 1" src="https://github.com/user-attachments/assets/47178af1-b730-46c9-9dde-b80ed44d04df" />
+  <img width="49%" alt="AudioInspector Screenshot 2" src="https://github.com/user-attachments/assets/8248ab21-9335-4374-bd50-26536c4d87d4" />
 </p>
 
 
