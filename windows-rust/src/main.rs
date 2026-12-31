@@ -75,7 +75,18 @@ fn main() {
         return;
     }
 
-    // Launch native GUI
+    // Show visible error dialogs if a panic occurs in Windows GUI mode
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("Audio Inspector panic:\n{info}");
+        let _ = std::fs::write("audio-inspector-error.log", &msg);
+        let _ = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Audio Inspector Error")
+            .set_description(&msg)
+            .show();
+    }));
+
+    // Launch native GUI (uses wgpu: DX12/Vulkan/Metal with automatic software fallback on RDP)
     let opts = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([860.0, 680.0])
@@ -84,9 +95,18 @@ fn main() {
             .with_drag_and_drop(true),
         ..Default::default()
     };
-    let _ = eframe::run_native(
+    if let Err(err) = eframe::run_native(
         "Audio Inspector",
         opts,
         Box::new(|cc| Ok(Box::new(gui::InspectorApp::new(cc)))),
-    );
+    ) {
+        let msg = format!("Failed to start Audio Inspector GUI:\n{err}");
+        let _ = std::fs::write("audio-inspector-error.log", &msg);
+        let _ = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Audio Inspector Error")
+            .set_description(&msg)
+            .show();
+        std::process::exit(1);
+    }
 }
