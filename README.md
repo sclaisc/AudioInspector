@@ -19,6 +19,8 @@ A cross-platform audio specification & fake Hi-Res inspection tool for macOS and
   / Drag and drop multiple files or folders (background queue with 2 worker threads and instant cancel on clear)
 - 技術規格檢測：格式、取樣率、宣稱與實際有效位元深度、聲道、時長、檔案大小、平均位元率、峰值、頻譜上限
   / Technical specs: container/codec, sample rate, declared & effective bit depth, channels, duration, file size, average bitrate, peak dBFS, frequency ceiling
+  <img width="798" height="452" alt="clean-redacted" src="https://github.com/user-attachments/assets/bcd08956-cb3a-41e9-adc8-94947443473f" />
+
 - 內嵌標籤讀取與疑似亂碼（Mojibake）提示
   / Embedded tag viewer with possible mojibake warning
 - 頻譜圖視覺化，超過 CD 頻寬時標出 `CD 22.05k` 參考線
