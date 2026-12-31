@@ -21,23 +21,25 @@ A cross-platform audio specification & fake Hi-Res inspection tool for macOS and
   / Technical specs: container/codec, sample rate, declared & effective bit depth, channels, duration, file size, average bitrate, peak dBFS, frequency ceiling
   <img width="798" height="452" alt="clean-redacted" src="https://github.com/user-attachments/assets/bcd08956-cb3a-41e9-adc8-94947443473f" />
 
-- 內嵌標籤讀取與疑似亂碼（Mojibake）提示
-  / Embedded tag viewer with possible mojibake warning
-- 頻譜圖視覺化，超過 CD 頻寬時標出 `CD 22.05k` 參考線
-  / Spectrogram visualization with a `CD 22.05k` reference line for Hi-Res files
-- 啟發式判斷：真 Hi-Res、規格正常、疑似假 Hi-Res（升頻／16-bit 補零）、疑似有損來源轉檔、有損格式
-  / Heuristic verdict: genuine Hi-Res, normal specs, suspected fake Hi-Res (upsampled / zero-padded 16-bit), suspected lossy transcode, or lossy format
+- 互動式頻譜圖視覺化：懸停顯示精準 `m:ss · kHz · dBFS`，點擊放大檢視（Windows 支援右上角放大／還原／關閉與 `Esc`），超過 CD 頻寬時標出 `CD 22.05k` 參考線
+  / Interactive spectrogram with hover crosshair (`m:ss · kHz · dBFS`), click-to-zoom modal (top-right maximize/restore/close & `Esc` on Windows), and a `CD 22.05k` reference line for Hi-Res files
+- 內嵌標籤讀取、亂碼（Mojibake）偵測重解預覽與無損寫回（FLAC / MP3，預設另存新檔、可選覆蓋原檔）
+  / Embedded tag viewer, mojibake re-decoding preview, and lossless write-back (FLAC / MP3; defaults to Save New Copy with optional Overwrite)
+- 啟發式判斷：真 Hi-Res、規格正常、待人工確認（老錄音自然頻寬有限）、疑似假 Hi-Res（陡峭截斷／柔和濾波升頻／16-bit 補零／假 dither）、疑似有損來源轉檔、有損格式
+  / Heuristic verdict: genuine Hi-Res, normal specs, needs review (naturally band-limited vintage recordings), suspected fake Hi-Res (brickwall / gentle-filter upsampling / zero-padded 16-bit / fake dither), suspected lossy transcode, or lossy format
 - Light / Dark 深淺色模式切換（自動記憶偏好設定；Windows 同步標題列、macOS 同步系統外觀）
   / Light / Dark mode toggle (persisted; syncs title bar on Windows and app appearance on macOS)
 - 繁體中文 / English 雙語介面即時切換（自動記憶偏好設定，涵蓋報告結論、標籤欄位與錯誤訊息）
   / Instant Traditional Chinese / English UI switching (persisted; covers verdicts, findings, tag labels, and errors)
 
-## 支援格式 / Supported Formats
+## 支援格式與架構 / Supported Formats & Architecture
 
-| 平台 / Platform | 支援格式 / Formats | 解碼方式 / Backend |
-| --- | --- | --- |
-| **macOS** | FLAC, WAV, AIFF, ALAC/M4A, MP3, AAC, CAF, MP4 | 原生 AVFoundation + 自訂 FLAC 讀取（無需 FFmpeg） |
-| **Windows** | FLAC（含 32-bit/96kHz+）, WAV, AIFF, ALAC/M4A, MP3, AAC, MP4, OGG, Opus | 內建 `soundfile` + `PyAV`（無需額外安裝 FFmpeg） |
+v2.0 起採用 **共用 Rust Core（`core/`）+ 原生 UI** 架構：macOS 維持原生 **SwiftUI**，Windows 全面改用原生 **Rust (`eframe`/`egui` + `wgpu` DX12/WARP)**，雙平台共用同一套解碼、FFT、真假 Hi-Res 判斷與亂碼修復演算法，免安裝 Python / FFmpeg。
+
+| 平台 / Platform | 前端 UI | 檔案大小 | 支援格式 / Formats | 解碼方式 / Backend |
+| --- | --- | --- | --- | --- |
+| **macOS** | 原生 SwiftUI | ~5.4 MB | FLAC（含 32-bit/96kHz+）, WAV, AIFF, ALAC/M4A, MP3, AAC, CAF, MP4, OGG, Opus | 共用 Rust Core (`symphonia` + `rustfft` + 自訂 32-bit FLAC 解碼器) |
+| **Windows** | 原生 Rust (`eframe`/`egui`) | ~8.5 MB | 同上 | 同上（支援硬體 DX12 與 RDP WARP 軟體渲染） |
 
 ## 專案結構 / Repository Structure
 
@@ -45,8 +47,9 @@ A cross-platform audio specification & fake Hi-Res inspection tool for macOS and
 AudioInspector/
 ├── README.md
 ├── .gitignore
-├── macos/               # SwiftUI macOS App (Package.swift, Sources/, icon/, build.sh)
-└── windows/             # PySide6 Windows App (app.py, analyzer.py, requirements.txt, *.bat, app_icon.*)
+├── core/                # 共用 Rust Core (symphonia, rustfft, flac32, repair, tags, C FFI)
+├── macos/               # 原生 SwiftUI macOS App (Package.swift, Sources/, icon/, build.sh)
+└── windows-rust/        # 原生 Rust Windows GUI App (Cargo.toml, src/, assets/, build.rs)
 ```
 
 ## 下載執行檔 / Downloads
@@ -76,7 +79,7 @@ Because the pre-built binaries are not signed with paid developer certificates, 
 
 ## 從原始碼建置 / Build from Source
 
-### macOS（需要 macOS 13+ 與 Swift / Xcode Command Line Tools）
+### macOS（需要 macOS 13+、Rust toolchain 與 Swift / Xcode Command Line Tools）
 
 ```bash
 ./macos/build.sh
@@ -84,10 +87,13 @@ Because the pre-built binaries are not signed with paid developer certificates, 
 
 完成後會在 `macos/AudioInspector.app` 產生應用程式（預設目標為 `arm64-apple-macos13.0`）。
 
-### Windows（需要 Python 3.10+）
+### Windows（需要 Rust toolchain）
 
-- **直接執行 / Run directly**：雙擊 `windows\run.bat`（首次會自動建立 `.venv` 並安裝相依套件）。
-- **打包成 `.exe` / Build standalone executable**：雙擊 `windows\build_exe.bat`，完成後會輸出至 `windows\dist\AudioInspector.exe`。
+```bash
+cargo build --release --manifest-path windows-rust/Cargo.toml
+```
+
+完成後會輸出單一獨立執行檔至 `windows-rust/target/release/audio-inspector.exe`（已內嵌圖示與 DX12/WARP 軟體渲染支援）。
 
 ## 與其他 macOS 工具比較 / Comparison (macOS)
 
