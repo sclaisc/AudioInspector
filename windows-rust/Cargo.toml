@@ -8,6 +8,11 @@ audio-inspector-core = { path = "../core" }
 eframe = { version = "0.31", default-features = false, features = ["wgpu", "default_fonts"] }
 rfd = "0.15"
 
+[target.'cfg(windows)'.dependencies]
+# eframe 0.31 disables wgpu's default features and omits `dx12`, so explicitly enable
+# DirectX 12 on Windows (supports hardware GPUs AND the WARP software adapter on RDP).
+wgpu = { version = "24", default-features = false, features = ["dx12", "wgsl"] }
+
 [profile.release]
 opt-level = "z"
 lto = true
