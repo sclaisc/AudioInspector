@@ -87,6 +87,24 @@ Because the pre-built binaries are not signed with paid developer certificates, 
 - **直接執行 / Run directly**：雙擊 `windows\run.bat`（首次會自動建立 `.venv` 並安裝相依套件）。
 - **打包成 `.exe` / Build standalone executable**：雙擊 `windows\build_exe.bat`，完成後會輸出至 `windows\dist\AudioInspector.exe`。
 
+## 與其他 macOS 工具比較 / Comparison (macOS)
+
+| 工具 / Tool | 定位 / Focus | 授權 / 價格 | 批次資料夾 / Batch | 頻譜圖 / Spectrogram | 假 Hi-Res 初判 | 標籤與亂碼修復 / Tags & Mojibake | 備註 / Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Audio Inspector** | 原生專輯健檢（規格 + 頻譜 + 亂碼修復） | 免費開源 (MIT) | ✅ | ✅（含 `CD 22.05k` 參考線） | ✅ | ✅ 預覽＋FLAC/MP3 無損寫回 | Apple Silicon 原生 SwiftUI、免裝 FFmpeg、繁中/英文與深淺色 |
+| **Spek** | 純頻譜圖檢視器 | 免費開源 | ❌（單檔） | ✅（完整刻度） | ❌（肉眼判讀） | ❌ | macOS 版更新較慢、介面較傳統 |
+| **Fakin' The Funk** | 批次真偽檢測 | 商業付費（試用有限制） | ✅（表格總覽） | ✅ | ✅（多演算法） | ❌ | 偵測演算法成熟，非原生 Mac UI |
+| **Lossless Audio Checker** | 無損檢測 | 免費閉源 | ✅ | ❌ | ✅ | ❌ | 介面陽春，無內建頻譜可供覆核 |
+| **Audacity / iZotope RX** | 專業音訊編輯 | 免費 / 付費 | ❌ | ✅（高精細） | ❌ | ❌ | 適合單曲深挖，過重不適合快速掃描 |
+| **Kid3 / Yate / Picard** | 標籤管理 | 免費 / 付費 | ✅ | ❌ | ❌ | ✅ 完整標籤編輯 | 專精標籤整理，不含頻譜與真偽檢測 |
+| **MediaInfo** | 檔案規格檢視 | 免費 / MAS 付費 | ✅ | ❌ | ❌ | 僅檢視基本欄位 | 只看 header 宣稱規格，不會實際解碼分析 |
+
+## 授權條款 / License
+
+本專案採用 [MIT License](LICENSE) 授權。
+
+This project is licensed under the [MIT License](LICENSE).
+
 ## 注意事項 / Notes
 
 > 頻譜與位元深度判斷為啟發式分析，僅供參考；本身頻寬有限的錄音（如老錄音）可能會被誤判。

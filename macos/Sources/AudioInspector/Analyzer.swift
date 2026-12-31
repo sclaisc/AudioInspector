@@ -55,7 +55,9 @@ struct AudioReport {
     var bandsDB: [Float]          // 256 bands, average spectrum
     var spectrogram: CGImage?
     var tags: [(String, String)] = []
+    var tagEntries: [TagEntry] = []
     var tagSuspect: Bool = false
+    var canWriteTags: Bool = false
     var lossy: Bool = false
     var fullBand: Bool = false
 }
@@ -148,9 +150,34 @@ enum Analyzer {
         }
     }
 
-    static func readTags(url: URL) -> [(String, String)] {
-        var raw: [(String, String)] = []
-        if url.pathExtension.lowercased() == "flac" { raw = flacTags(url: url) }
+    static func readTagEntries(url: URL) -> [TagEntry] {
+        let ext = url.pathExtension.lowercased()
+        let map: [(String, [String])] = [
+            ("title", ["TITLE", "TIT2", "©NAM", "NAM"]),
+            ("artist", ["ARTIST", "TPE1", "©ART", "ART"]),
+            ("album", ["ALBUM", "TALB", "ALBUMNAME", "©ALB", "ALB"]),
+            ("album_artist", ["ALBUMARTIST", "ALBUM ARTIST", "TPE2", "AART"]),
+            ("track", ["TRACKNUMBER", "TRACK", "TRCK", "TRKN"]),
+            ("disc", ["DISCNUMBER", "DISC", "TPOS", "DISK"]),
+            ("date", ["DATE", "YEAR", "TDRC", "TYER", "CREATIONDATE", "©DAY", "DAY"]),
+            ("genre", ["GENRE", "TCON", "TYPE", "©GEN"]),
+            ("composer", ["COMPOSER", "TCOM", "©WRT"]),
+        ]
+
+        struct RawItem {
+            let rawKey: String
+            let value: String
+            let rawBytes: Data?
+        }
+
+        var raw: [RawItem] = []
+        if ext == "flac" {
+            raw = flacTags(url: url).map { RawItem(rawKey: $0.0, value: $0.1, rawBytes: nil) }
+        } else if ext == "mp3" {
+            raw = ID3TagTool.readRawTags(url: url).map {
+                RawItem(rawKey: $0.frameID, value: $0.text, rawBytes: $0.rawBytes)
+            }
+        }
         if raw.isEmpty {
             let asset = AVURLAsset(url: url)
             for it in asset.metadata + asset.commonMetadata {
@@ -158,20 +185,57 @@ enum Analyzer {
                 var k = it.commonKey?.rawValue ?? ""
                 if k.isEmpty, let id = it.identifier?.rawValue { k = id.components(separatedBy: "/").last ?? id }
                 if k.isEmpty, let ks = it.key as? String { k = ks }
-                raw.append((k.uppercased(), v))
+                raw.append(RawItem(rawKey: k.uppercased(), value: v, rawBytes: nil))
             }
         }
-        let map: [(String, [String])] = [
-            ("title", ["TITLE", "TIT2", "©NAM", "NAM"]), ("artist", ["ARTIST", "TPE1", "©ART", "ART"]),
-            ("album", ["ALBUM", "TALB", "ALBUMNAME", "©ALB", "ALB"]), ("album_artist", ["ALBUMARTIST", "ALBUM ARTIST", "TPE2", "AART"]),
-            ("track", ["TRACKNUMBER", "TRACK", "TRCK", "TRKN"]), ("disc", ["DISCNUMBER", "DISC", "TPOS", "DISK"]),
-            ("date", ["DATE", "YEAR", "TDRC", "TYER", "CREATIONDATE", "©DAY", "DAY"]), ("genre", ["GENRE", "TCON", "TYPE", "©GEN"]),
-            ("composer", ["COMPOSER", "TCOM", "©WRT"])]
-        var out: [(String, String)] = []
+
+        var out: [TagEntry] = []
         for (label, keys) in map {
-            if let hit = raw.first(where: { keys.contains($0.0) && !$0.1.isEmpty }) { out.append((label, hit.1)) }
+            guard let hit = raw.first(where: { keys.contains($0.rawKey) && !$0.value.isEmpty }) else { continue }
+            var candidates: [RepairCandidate] = []
+            if let rb = hit.rawBytes {
+                candidates = EncodingRepair.candidates(fromRawBytes: rb, originalText: hit.value)
+            }
+            if candidates.isEmpty && EncodingRepair.looksGarbled(hit.value) {
+                candidates = EncodingRepair.candidates(fromMojibake: hit.value)
+            }
+            let garbled = EncodingRepair.looksGarbled(hit.value) || !candidates.isEmpty
+            out.append(TagEntry(
+                key: label,
+                rawKey: hit.rawKey,
+                value: hit.value,
+                isGarbled: garbled,
+                candidates: candidates
+            ))
+        }
+
+        // Cross-field encoding consensus: when another field in the same file clearly prefers
+        // an encoding (e.g. Shift-JIS kana in title or GB2312 L1 in title), boost that encoding
+        // to break ties in short kanji-only fields (e.g. artist).
+        var votes: [String: Int] = [:]
+        for entry in out where entry.candidates.count >= 2 {
+            let top = entry.candidates[0], second = entry.candidates[1]
+            if top.score > second.score {
+                votes[top.encodingName, default: 0] += (top.score - second.score)
+            }
+        }
+        if let dominant = votes.max(by: { $0.value < $1.value })?.key {
+            out = out.map { entry in
+                guard entry.candidates.count >= 2 else { return entry }
+                let reordered = entry.candidates.sorted { a, b in
+                    let sa = a.score + (a.encodingName == dominant ? 2 : 0)
+                    let sb = b.score + (b.encodingName == dominant ? 2 : 0)
+                    return sa > sb
+                }
+                return TagEntry(key: entry.key, rawKey: entry.rawKey, value: entry.value,
+                                isGarbled: entry.isGarbled, candidates: reordered)
+            }
         }
         return out
+    }
+
+    static func readTags(url: URL) -> [(String, String)] {
+        readTagEntries(url: url).map { ($0.key, $0.value) }
     }
 
     static func tagLabel(_ key: String, lang: AppLanguage) -> String {
@@ -509,7 +573,10 @@ enum Analyzer {
             }
         }
 
-        let tags = readTags(url: url)
+        let tagEntries = readTagEntries(url: url)
+        let tags = tagEntries.map { ($0.key, $0.value) }
+        let extLower = url.pathExtension.lowercased()
+        let canWriteTags = (extLower == "flac" || extLower == "mp3")
         // spectrogram image
         let img = makeSpectrogram(columns: allCols.count > 0 ? allCols : columns)
 
@@ -517,8 +584,9 @@ enum Analyzer {
                                  sampleRate: sr, channels: ch, declaredBits: declared, effectiveBits: effBits,
                                  duration: duration, fileSize: size, bitrateKbps: bitrate, peakDB: peakDB,
                                  cutoffHz: cutoff, cutoffSlopeDB: slope, verdict: verdict, findings: [],
-                                 bandsDB: bandsDB, spectrogram: img, tags: tags, tagSuspect: tags.contains { looksGarbled($0.1) },
-                                 lossy: lossy, fullBand: fullBand)
+                                 bandsDB: bandsDB, spectrogram: img, tags: tags, tagEntries: tagEntries,
+                                 tagSuspect: tagEntries.contains { $0.isGarbled },
+                                 canWriteTags: canWriteTags, lossy: lossy, fullBand: fullBand)
         report.findings = formatFindings(for: report, lang: .zh)
         return report
     }

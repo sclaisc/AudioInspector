@@ -48,6 +48,36 @@ enum L10n {
     static func tagsTitle(_ lang: AppLanguage) -> String { lang == .en ? "Tags" : "標籤" }
     static func tagsGarbled(_ lang: AppLanguage) -> String { lang == .en ? "Possible Mojibake" : "疑似亂碼" }
     static func tagsEmpty(_ lang: AppLanguage) -> String { lang == .en ? "No tags found" : "沒有讀到標籤" }
+    static func repairSuggestions(_ lang: AppLanguage) -> String { lang == .en ? "Select fix:" : "勾選修復：" }
+    static func applySelected(_ lang: AppLanguage, count: Int) -> String {
+        lang == .en ? "Apply (\(count))" : "套用所選 (\(count))"
+    }
+    static func copy(_ lang: AppLanguage) -> String { lang == .en ? "Copy" : "複製" }
+    static func copied(_ lang: AppLanguage) -> String { lang == .en ? "Copied" : "已複製" }
+    static func writeModeNew(_ lang: AppLanguage) -> String { lang == .en ? "Save New Copy" : "另存新檔" }
+    static func writeModeOverwrite(_ lang: AppLanguage) -> String { lang == .en ? "Overwrite Original" : "覆蓋原檔" }
+    static func repairReadOnly(_ lang: AppLanguage) -> String {
+        lang == .en ? "Copy only (write-back supports FLAC & MP3)" : "僅供複製（寫回目前支援 FLAC / MP3）"
+    }
+    static func revealInFinder(_ lang: AppLanguage) -> String { lang == .en ? "Show in Finder" : "在 Finder 顯示" }
+    static func confirmTitle(_ lang: AppLanguage, mode: TagWriteMode) -> String {
+        if mode == .newFile { return lang == .en ? "Save repaired copy?" : "確定要另存修復後的新檔？" }
+        return lang == .en ? "Overwrite original file?" : "確定要直接覆蓋原檔？"
+    }
+    static func confirmBtn(_ lang: AppLanguage, mode: TagWriteMode) -> String {
+        if mode == .newFile { return lang == .en ? "Save Copy" : "另存新檔" }
+        return lang == .en ? "Overwrite" : "覆蓋寫入"
+    }
+    static func cancel(_ lang: AppLanguage) -> String { lang == .en ? "Cancel" : "取消" }
+    static func savedBanner(_ lang: AppLanguage, name: String, mode: TagWriteMode) -> String {
+        if mode == .newFile {
+            return lang == .en ? "Saved repaired copy: \(name)" : "已另存修復檔：\(name)"
+        }
+        return lang == .en ? "Updated tags in: \(name)" : "已寫回更新標籤：\(name)"
+    }
+    static func repairFailed(_ lang: AppLanguage, msg: String) -> String {
+        lang == .en ? "Repair failed: \(msg)" : "修復失敗：\(msg)"
+    }
     static func specCaption(_ lang: AppLanguage, nyq: Double) -> String {
         let nyqStr = String(format: "%g", nyq)
         return lang == .en
@@ -63,6 +93,7 @@ final class Model: ObservableObject {
     @Published var items: [Item] = []
     @Published var theme: AppTheme
     @Published var lang: AppLanguage
+    @Published var writeMode: TagWriteMode
     static let exts: Set<String> = ["flac", "wav", "wave", "aif", "aiff", "aifc", "m4a", "mp3", "alac", "caf", "aac", "mp4"]
 
     private let queue: OperationQueue = {
@@ -82,6 +113,48 @@ final class Model: ObservableObject {
         } else {
             let preferred = Locale.preferredLanguages.first?.lowercased() ?? ""
             lang = preferred.hasPrefix("zh") ? .zh : .en
+        }
+        if let savedMode = defaults.string(forKey: "tagWriteMode"), let m = TagWriteMode(rawValue: savedMode) {
+            writeMode = m
+        } else {
+            writeMode = .newFile
+        }
+    }
+
+    func setWriteMode(_ mode: TagWriteMode) {
+        writeMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "tagWriteMode")
+    }
+
+    func applyTagRepair(itemID: UUID, url: URL, updates: [String: String], mode: TagWriteMode,
+                        completion: @escaping (Result<URL, Error>) -> Void) {
+        let ext = url.pathExtension.lowercased()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let outputURL: URL
+                if ext == "flac" {
+                    outputURL = try FLACMetadataWriter.writeTags(url: url, updates: updates, mode: mode)
+                } else if ext == "mp3" {
+                    outputURL = try ID3TagTool.writeTags(url: url, updates: updates, mode: mode)
+                } else {
+                    throw MetadataWriteError.ioFailed("Unsupported format for tag write-back: \(ext)")
+                }
+
+                let refreshed = mode == .overwrite ? Analyzer.readTagEntries(url: url) : nil
+                DispatchQueue.main.async {
+                    if let refreshed = refreshed, let self = self,
+                       let idx = self.items.firstIndex(where: { $0.id == itemID }),
+                       case .done(var r) = self.items[idx].state {
+                        r.tagEntries = refreshed
+                        r.tags = refreshed.map { ($0.key, $0.value) }
+                        r.tagSuspect = refreshed.contains { $0.isGarbled }
+                        self.items[idx].state = .done(r)
+                    }
+                    completion(.success(outputURL))
+                }
+            } catch {
+                DispatchQueue.main.async { completion(.failure(error)) }
+            }
         }
     }
 
@@ -169,8 +242,33 @@ struct AudioInspectorApp: App {
             for f in a[2...] {
                 do { let r = try Analyzer.analyze(url: URL(fileURLWithPath: f))
                     print(r.tags, r.tagSuspect, r.fileName, r.codec, r.sampleRate, r.declaredBits ?? -1, r.effectiveBits ?? -1, r.cutoffHz ?? 0, r.cutoffSlopeDB ?? 0, r.verdict.title)
+                    for te in r.tagEntries where !te.candidates.isEmpty {
+                        print("  REPAIR", te.rawKey, te.value, "->", te.candidates.map { "[\($0.encodingName)] \($0.text) (\($0.score))" }.joined(separator: " | "))
+                    }
                     if ProcessInfo.processInfo.environment["DUMP"] != nil { print(stride(from: 0, to: 256, by: 8).map { String(format: "%.0f", r.bandsDB[$0]) }.joined(separator: " ")) } }
                 catch { print(f, "ERR", error) }
+            }
+            exit(0)
+        }
+        if a.count >= 4 && a[1] == "--test-repair" {
+            let mode: TagWriteMode = a[2] == "overwrite" ? .overwrite : .newFile
+            let url = URL(fileURLWithPath: a[3])
+            let entries = Analyzer.readTagEntries(url: url)
+            var updates: [String: String] = [:]
+            for e in entries where e.isGarbled {
+                if let best = e.candidates.first { updates[e.rawKey] = best.text }
+            }
+            if updates.isEmpty { print("NO_REPAIR_NEEDED", url.lastPathComponent); exit(0) }
+            do {
+                let out: URL
+                if url.pathExtension.lowercased() == "flac" {
+                    out = try FLACMetadataWriter.writeTags(url: url, updates: updates, mode: mode)
+                } else {
+                    out = try ID3TagTool.writeTags(url: url, updates: updates, mode: mode)
+                }
+                print("REPAIRED_OK", out.path, updates)
+            } catch {
+                print("REPAIRED_ERR", error); exit(1)
             }
             exit(0)
         }
@@ -265,7 +363,7 @@ struct ItemView: View {
             case .failed(let code, let detail):
                 Label(item.url.lastPathComponent, systemImage: "xmark.octagon.fill").foregroundColor(.red)
                 Text(AnalyzeError.format(code: code, detail: detail, lang: lang)).font(.caption).foregroundColor(.secondary)
-            case .done(let r): ReportView(r: r, lang: lang)
+            case .done(let r): ReportView(itemID: item.id, url: item.url, r: r, lang: lang)
             }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
@@ -277,6 +375,8 @@ struct ItemView: View {
 func fmtTime(_ s: Double) -> String { String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }
 
 struct ReportView: View {
+    let itemID: UUID
+    let url: URL
     let r: AudioReport
     let lang: AppLanguage
     var color: Color {
@@ -317,7 +417,7 @@ struct ReportView: View {
                 }
             }
         }
-        TagsView(r: r, lang: lang)
+        TagsView(itemID: itemID, url: url, r: r, lang: lang)
         SpectrogramView(r: r, lang: lang)
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(Analyzer.formatFindings(for: r, lang: lang).enumerated()), id: \.offset) { _, f in
@@ -366,28 +466,244 @@ struct SpectrogramView: View {
 }
 
 struct TagsView: View {
+    @EnvironmentObject var model: Model
+    let itemID: UUID
+    let url: URL
     let r: AudioReport
     let lang: AppLanguage
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(L10n.tagsTitle(lang)).font(.caption.bold()).foregroundColor(.secondary)
-                if r.tagSuspect { Label(L10n.tagsGarbled(lang), systemImage: "exclamationmark.triangle.fill").font(.caption.bold()).foregroundColor(.red) }
+
+    @State private var copiedText: String? = nil
+    /// Selected repair candidate text per rawKey (pre-filled with #1 candidate).
+    @State private var selectedFixes: [String: String] = [:]
+    @State private var didInitSelection = false
+    @State private var isWriting = false
+    @State private var resultURL: URL? = nil
+    @State private var resultMode: TagWriteMode = .newFile
+    @State private var errorMsg: String? = nil
+
+    private var entries: [TagEntry] {
+        r.tagEntries.isEmpty
+            ? r.tags.map { TagEntry(key: $0.0, rawKey: $0.0.uppercased(), value: $0.1, isGarbled: Analyzer.looksGarbled($0.1), candidates: []) }
+            : r.tagEntries
+    }
+
+    private var hasAnySuggestions: Bool {
+        entries.contains { $0.isGarbled && !$0.candidates.isEmpty }
+    }
+
+    private var activeUpdates: [String: String] {
+        var u: [String: String] = [:]
+        for e in entries where e.isGarbled && !e.candidates.isEmpty {
+            if let chosen = selectedFixes[e.rawKey] {
+                u[e.rawKey] = chosen
             }
-            if r.tags.isEmpty {
+        }
+        return u
+    }
+
+    private func seedDefaultSelection() {
+        guard !didInitSelection else { return }
+        didInitSelection = true
+        var defaults: [String: String] = [:]
+        for e in entries where e.isGarbled {
+            if let best = e.candidates.first {
+                defaults[e.rawKey] = best.text
+            }
+        }
+        selectedFixes = defaults
+    }
+
+    private func confirmAndApply() {
+        let updates = activeUpdates
+        guard !updates.isEmpty, !isWriting else { return }
+        let mode = model.writeMode
+        let lines = entries.compactMap { e -> String? in
+            guard let chosen = updates[e.rawKey] else { return nil }
+            return "\(Analyzer.tagLabel(e.key, lang: lang)): \(e.value) → \(chosen)"
+        }
+
+        // Present native AppKit NSAlert instead of SwiftUI .alert inside LazyVStack
+        // to avoid the macOS SwiftUI modal presentation hang.
+        let alert = NSAlert()
+        alert.alertStyle = mode == .overwrite ? .warning : .informational
+        alert.messageText = L10n.confirmTitle(lang, mode: mode)
+        alert.informativeText = lines.joined(separator: "\n")
+        alert.addButton(withTitle: L10n.confirmBtn(lang, mode: mode))
+        alert.addButton(withTitle: L10n.cancel(lang))
+        if mode == .overwrite {
+            alert.buttons.first?.hasDestructiveAction = true
+        }
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        isWriting = true
+        errorMsg = nil
+        resultURL = nil
+        model.applyTagRepair(itemID: itemID, url: url, updates: updates, mode: mode) { res in
+            isWriting = false
+            switch res {
+            case .success(let outURL):
+                resultMode = mode
+                resultURL = outURL
+                if mode == .overwrite {
+                    selectedFixes.removeAll()
+                }
+            case .failure(let err):
+                errorMsg = err.localizedDescription
+            }
+        }
+    }
+
+    var body: some View {
+        let updatesCount = activeUpdates.count
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(L10n.tagsTitle(lang)).font(.caption.bold()).foregroundColor(.secondary)
+                if r.tagSuspect {
+                    Label(L10n.tagsGarbled(lang), systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption.bold()).foregroundColor(.red)
+                }
+                Spacer()
+                if hasAnySuggestions && r.canWriteTags {
+                    HStack(spacing: 2) {
+                        modeButton(.newFile, label: L10n.writeModeNew(lang))
+                        modeButton(.overwrite, label: L10n.writeModeOverwrite(lang))
+                    }
+                    .padding(2)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.16)))
+
+                    Button(L10n.applySelected(lang, count: updatesCount)) {
+                        confirmAndApply()
+                    }
+                    .controlSize(.small)
+                    .disabled(isWriting || updatesCount == 0)
+                } else if hasAnySuggestions && !r.canWriteTags {
+                    Text(L10n.repairReadOnly(lang)).font(.caption2).foregroundColor(.secondary)
+                }
+            }
+
+            if entries.isEmpty {
                 Text(L10n.tagsEmpty(lang)).font(.callout).foregroundColor(.orange)
             } else {
-                ForEach(r.tags, id: \.0) { t in
-                    let bad = Analyzer.looksGarbled(t.1)
-                    HStack(alignment: .top) {
-                        Text(Analyzer.tagLabel(t.0, lang: lang)).foregroundColor(.secondary).frame(width: 92, alignment: .leading)
-                        Text(t.1).textSelection(.enabled).foregroundColor(bad ? .red : .primary)
-                        if bad { Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.red) }
-                    }.font(.callout)
+                ForEach(entries) { entry in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .top) {
+                            Text(Analyzer.tagLabel(entry.key, lang: lang))
+                                .foregroundColor(.secondary)
+                                .frame(width: 92, alignment: .leading)
+                            Text(entry.value)
+                                .textSelection(.enabled)
+                                .foregroundColor(entry.isGarbled ? .red : .primary)
+                            if entry.isGarbled {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.red)
+                            }
+                        }
+                        .font(.callout)
+
+                        if entry.isGarbled && !entry.candidates.isEmpty {
+                            HStack(alignment: .top, spacing: 6) {
+                                Spacer().frame(width: 92)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(L10n.repairSuggestions(lang))
+                                        .font(.caption2).foregroundColor(.secondary)
+                                    ForEach(entry.candidates) { cand in
+                                        let isSelected = selectedFixes[entry.rawKey] == cand.text
+                                        HStack(spacing: 6) {
+                                            if r.canWriteTags {
+                                                Button {
+                                                    if isSelected {
+                                                        selectedFixes.removeValue(forKey: entry.rawKey)
+                                                    } else {
+                                                        selectedFixes[entry.rawKey] = cand.text
+                                                    }
+                                                } label: {
+                                                    HStack(spacing: 6) {
+                                                        Image(systemName: isSelected ? "checkmark.square.fill" : "square")
+                                                            .foregroundColor(isSelected ? .accentColor : .secondary)
+                                                            .font(.callout)
+                                                        Text(cand.encodingName)
+                                                            .font(.caption2.bold())
+                                                            .padding(.horizontal, 5).padding(.vertical, 1)
+                                                            .background(Capsule().fill(Color.accentColor.opacity(isSelected ? 0.25 : 0.12)))
+                                                        Text(cand.text)
+                                                            .font(.callout)
+                                                            .foregroundColor(.primary)
+                                                    }
+                                                }
+                                                .buttonStyle(.plain)
+                                            } else {
+                                                Text(cand.encodingName)
+                                                    .font(.caption2.bold())
+                                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                                    .background(Capsule().fill(Color.accentColor.opacity(0.18)))
+                                                Text(cand.text)
+                                                    .font(.callout)
+                                                    .textSelection(.enabled)
+                                            }
+                                            Button {
+                                                NSPasteboard.general.clearContents()
+                                                NSPasteboard.general.setString(cand.text, forType: .string)
+                                                copiedText = cand.text
+                                            } label: {
+                                                Image(systemName: copiedText == cand.text ? "checkmark" : "doc.on.doc")
+                                                    .font(.caption2)
+                                            }
+                                            .buttonStyle(.borderless)
+                                            .help(L10n.copy(lang))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+
+            if isWriting {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(lang == .en ? "Writing tags…" : "寫入標籤中…").font(.caption).foregroundColor(.secondary)
+                }
+            }
+            if let outURL = resultURL {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                    Text(L10n.savedBanner(lang, name: outURL.lastPathComponent, mode: resultMode))
+                        .font(.caption).foregroundColor(.green)
+                    Button(L10n.revealInFinder(lang)) {
+                        NSWorkspace.shared.activateFileViewerSelecting([outURL])
+                    }
+                    .controlSize(.mini)
+                }
+            }
+            if let err = errorMsg {
+                Label(L10n.repairFailed(lang, msg: err), systemImage: "xmark.octagon.fill")
+                    .font(.caption).foregroundColor(.red)
             }
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 8).fill((r.tagSuspect ? Color.red : Color.secondary).opacity(0.08)))
+        .onAppear { seedDefaultSelection() }
+    }
+
+    @ViewBuilder
+    private func modeButton(_ mode: TagWriteMode, label: String) -> some View {
+        let active = model.writeMode == mode
+        Button {
+            if model.writeMode != mode {
+                model.setWriteMode(mode)
+            }
+        } label: {
+            Text(label)
+                .font(.caption.weight(active ? .semibold : .regular))
+                .foregroundColor(active ? .white : .primary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(active ? (mode == .overwrite ? Color.red.opacity(0.85) : Color.accentColor) : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
     }
 }
