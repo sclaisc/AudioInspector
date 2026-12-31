@@ -88,6 +88,7 @@ pub struct InspectorApp {
     workers_started: bool,
     confirm: Option<PendingConfirm>,
     zoomed_item: Option<u64>,
+    zoom_maximized: bool,
     copied_notice: Option<(String, std::time::Instant)>,
 }
 
@@ -108,6 +109,7 @@ impl InspectorApp {
             workers_started: false,
             confirm: None,
             zoomed_item: None,
+            zoom_maximized: false,
             copied_notice: None,
         };
         app.apply_theme(&cc.egui_ctx);
@@ -181,6 +183,7 @@ impl InspectorApp {
         self.pending_jobs.lock().unwrap().clear();
         self.items.clear();
         self.zoomed_item = None;
+        self.zoom_maximized = false;
         self.confirm = None;
     }
 
@@ -507,6 +510,7 @@ impl eframe::App for InspectorApp {
                 }
                 if let Some(zid) = want_zoom {
                     self.zoomed_item = Some(zid);
+                    self.zoom_maximized = false;
                 }
                 if let Some(txt) = copied {
                     ctx.copy_text(txt.clone());
@@ -565,32 +569,94 @@ impl eframe::App for InspectorApp {
             self.start_repair(c, ctx);
         }
 
-        // Zoomed spectrogram modal window
+        // Zoomed spectrogram modal window (Windows-style top-right Maximize & Close buttons)
         let mut close_zoom = false;
         if let Some(zid) = self.zoomed_item {
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close_zoom = true;
+            }
             if let Some(it) = self.items.iter().find(|x| x.id == zid) {
                 if let ItemState::Done(rui) = &it.state {
+                    let screen = ctx.screen_rect();
+                    let (win_w, win_h) = if self.zoom_maximized {
+                        ((screen.width() - 16.0).max(400.0), (screen.height() - 16.0).max(300.0))
+                    } else {
+                        (
+                            (screen.width() - 48.0).clamp(420.0, 960.0),
+                            (screen.height() - 64.0).clamp(300.0, 620.0),
+                        )
+                    };
                     let title = rui.report.file_name.clone();
-                    egui::Window::new(title)
+                    let spec_h = (win_h - 90.0).max(200.0);
+                    egui::Window::new("zoom_spectrogram_modal")
+                        .id(egui::Id::new("zoom_spectrogram_modal"))
+                        .title_bar(false)
                         .collapsible(false)
-                        .resizable(true)
-                        .default_size(Vec2::new(860.0, 500.0))
+                        .resizable(false)
+                        .fixed_size(Vec2::new(win_w, win_h))
                         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                         .show(ctx, |ui| {
-                            render_spectrogram(ui, &rui.report, rui.texture.as_ref(), 390.0, false, true, lang);
-                            ui.add_space(6.0);
-                            if ui
-                                .button(if lang == Lang::En { "Close" } else { "關閉" })
-                                .clicked()
-                            {
-                                close_zoom = true;
-                            }
+                            ui.set_width(win_w - 16.0);
+                            ui.horizontal(|ui| {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let close_btn = ui
+                                        .add(
+                                            egui::Button::new(RichText::new("×").size(16.0))
+                                                .min_size(Vec2::new(28.0, 24.0)),
+                                        )
+                                        .on_hover_text(if lang == Lang::En {
+                                            "Close (Esc)"
+                                        } else {
+                                            "關閉 (Esc)"
+                                        });
+                                    if close_btn.clicked() {
+                                        close_zoom = true;
+                                    }
+
+                                    let max_glyph = if self.zoom_maximized { "❐" } else { "□" };
+                                    let max_tip = match (lang, self.zoom_maximized) {
+                                        (Lang::En, true) => "Restore",
+                                        (Lang::En, false) => "Maximize",
+                                        (Lang::Zh, true) => "還原",
+                                        (Lang::Zh, false) => "放大",
+                                    };
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new(max_glyph).size(13.0))
+                                                .min_size(Vec2::new(28.0, 24.0)),
+                                        )
+                                        .on_hover_text(max_tip)
+                                        .clicked()
+                                    {
+                                        self.zoom_maximized = !self.zoom_maximized;
+                                    }
+
+                                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                        ui.add(
+                                            egui::Label::new(RichText::new(&title).strong())
+                                                .truncate(),
+                                        );
+                                    });
+                                });
+                            });
+                            ui.separator();
+                            ui.add_space(4.0);
+                            render_spectrogram(
+                                ui,
+                                &rui.report,
+                                rui.texture.as_ref(),
+                                spec_h,
+                                false,
+                                true,
+                                lang,
+                            );
                         });
                 }
             }
         }
         if close_zoom {
             self.zoomed_item = None;
+            self.zoom_maximized = false;
         }
     }
 }
