@@ -81,9 +81,10 @@ enum L10n {
     static func specCaption(_ lang: AppLanguage, nyq: Double) -> String {
         let nyqStr = String(format: "%g", nyq)
         return lang == .en
-            ? "Spectrogram (Y: 0–\(nyqStr) kHz, X: Time)"
-            : "頻譜圖（縱軸頻率 0–\(nyqStr) kHz，橫軸時間）"
+            ? "Spectrogram (Y: 0–\(nyqStr) kHz, X: Time)  ·  Hover to inspect · Click to zoom"
+            : "頻譜圖（縱軸 0–\(nyqStr) kHz，橫軸時間）· 滑鼠懸停看數值 · 點擊放大"
     }
+    static func close(_ lang: AppLanguage) -> String { lang == .en ? "Close" : "關閉" }
 }
 
 enum ItemState { case analyzing, done(AudioReport), failed(AnalyzeErrorCode, String) }
@@ -94,6 +95,7 @@ final class Model: ObservableObject {
     @Published var theme: AppTheme
     @Published var lang: AppLanguage
     @Published var writeMode: TagWriteMode
+    @Published var expandedReport: AudioReport? = nil
     static let exts: Set<String> = ["flac", "wav", "wave", "aif", "aiff", "aifc", "m4a", "mp3", "alac", "caf", "aac", "mp4"]
 
     private let queue: OperationQueue = {
@@ -327,6 +329,16 @@ struct ContentView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .preferredColorScheme(model.theme == .dark ? .dark : .light)
         .onAppear { model.applyAppearance() }
+        .sheet(isPresented: Binding(
+            get: { model.expandedReport != nil },
+            set: { if !$0 { model.expandedReport = nil } }
+        )) {
+            if let rep = model.expandedReport {
+                SpectrogramSheetView(r: rep, lang: lang) {
+                    model.expandedReport = nil
+                }
+            }
+        }
         .onDrop(of: [UTType.fileURL], isTargeted: $targeted) { providers in
             for p in providers {
                 p.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { data, _ in
@@ -380,7 +392,11 @@ struct ReportView: View {
     let r: AudioReport
     let lang: AppLanguage
     var color: Color {
-        switch r.verdict { case .genuine, .standard: return .green; case .fakeHiRes, .lossyTranscode: return .red; case .lossyFormat: return .orange }
+        switch r.verdict {
+        case .genuine, .standard: return .green
+        case .fakeHiRes, .lossyTranscode: return .red
+        case .lossyFormat, .needsReview: return .orange
+        }
     }
     var specs: [(String, String)] {
         var a: [(String, String)] = [
@@ -428,40 +444,178 @@ struct ReportView: View {
 }
 
 struct SpectrogramView: View {
+    @EnvironmentObject var model: Model
     let r: AudioReport
     let lang: AppLanguage
+    var height: CGFloat = 200
+    var allowExpand: Bool = true
+    var showTimeAxis: Bool = false
+
+    @State private var hoverPoint: CGPoint? = nil
+
+    private func sampleReadout(at pt: CGPoint, size: CGSize) -> (freqKHz: Double, timeSec: Double, db: Float?)? {
+        guard size.width > 0, size.height > 0 else { return nil }
+        let nx = min(max(Double(pt.x / size.width), 0), 1)
+        let ny = min(max(Double(pt.y / size.height), 0), 1)
+        let nyq = r.sampleRate / 2 / 1000
+        let freqKHz = (1 - ny) * nyq
+        let timeSec = nx * r.duration
+        var db: Float? = nil
+        if !r.spectrogramCols.isEmpty {
+            let ci = min(r.spectrogramCols.count - 1, max(0, Int(nx * Double(r.spectrogramCols.count))))
+            let col = r.spectrogramCols[ci]
+            if !col.isEmpty {
+                let bi = min(col.count - 1, max(0, Int((1 - ny) * Double(col.count))))
+                db = col[bi]
+            }
+        }
+        return (freqKHz, timeSec, db)
+    }
+
     var body: some View {
         let nyq = r.sampleRate / 2 / 1000
-        HStack(alignment: .top, spacing: 6) {
+        VStack(alignment: .leading, spacing: 2) {
             GeometryReader { g in
+                let size = g.size
                 ZStack(alignment: .topLeading) {
                     if let img = r.spectrogram {
                         Image(decorative: img, scale: 1).resizable().interpolation(.high)
                     }
-                    Canvas { ctx, size in
-                        // grid + labels
+                    Canvas { ctx, sz in
                         let step: Double = nyq > 40 ? 10 : (nyq > 20 ? 5 : 4)
                         var f = step
                         while f < nyq {
-                            let y = size.height * (1 - f / nyq)
-                            var p = Path(); p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y))
+                            let y = sz.height * (1 - f / nyq)
+                            var p = Path(); p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: sz.width, y: y))
                             ctx.stroke(p, with: .color(.white.opacity(0.18)), lineWidth: 0.5)
-                            ctx.draw(Text("\(Int(f))k").font(.system(size: 9)).foregroundColor(.white.opacity(0.8)), at: CGPoint(x: 14, y: y - 6))
+                            ctx.draw(Text("\(Int(f))k").font(.system(size: allowExpand ? 9 : 11)).foregroundColor(.white.opacity(0.85)), at: CGPoint(x: allowExpand ? 14 : 20, y: y - 7))
                             f += step
                         }
                         if nyq > 22.5 {
-                            let y = size.height * (1 - 22.05 / nyq)
-                            var p = Path(); p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y))
-                            ctx.stroke(p, with: .color(.cyan.opacity(0.9)), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                            ctx.draw(Text("CD 22.05k").font(.system(size: 9, weight: .bold)).foregroundColor(.cyan), at: CGPoint(x: size.width - 36, y: y - 7))
+                            let y = sz.height * (1 - 22.05 / nyq)
+                            var p = Path(); p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: sz.width, y: y))
+                            ctx.stroke(p, with: .color(.cyan.opacity(0.9)), style: StrokeStyle(lineWidth: allowExpand ? 1 : 1.5, dash: [5, 4]))
+                            ctx.draw(Text("CD 22.05k").font(.system(size: allowExpand ? 9 : 11, weight: .bold)).foregroundColor(.cyan), at: CGPoint(x: sz.width - (allowExpand ? 36 : 44), y: y - 8))
                         }
+                        if let pt = hoverPoint {
+                            var vx = Path(); vx.move(to: CGPoint(x: pt.x, y: 0)); vx.addLine(to: CGPoint(x: pt.x, y: sz.height))
+                            var hy = Path(); hy.move(to: CGPoint(x: 0, y: pt.y)); hy.addLine(to: CGPoint(x: sz.width, y: pt.y))
+                            ctx.stroke(vx, with: .color(.white.opacity(0.65)), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
+                            ctx.stroke(hy, with: .color(.white.opacity(0.65)), style: StrokeStyle(lineWidth: 0.8, dash: [3, 3]))
+                        }
+                    }
+
+                    if let pt = hoverPoint, let info = sampleReadout(at: pt, size: size) {
+                        let dbStr = info.db.map { String(format: "%.1f dBFS", $0) } ?? "—"
+                        let label = String(format: "%@  ·  %.2f kHz  ·  %@", fmtTime(info.timeSec), info.freqKHz, dbStr)
+                        Text(label)
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.78)))
+                            .position(
+                                x: min(max(pt.x + (pt.x > size.width * 0.62 ? -105 : 105), 100), max(100, size.width - 100)),
+                                y: min(max(pt.y - 20, 14), max(14, size.height - 14))
+                            )
+                            .allowsHitTesting(false)
+                    }
+
+                    if allowExpand {
+                        VStack {
+                            Spacer()
+                            HStack {
+                                Text(L10n.specCaption(lang, nyq: nyq))
+                                    .font(.system(size: 9))
+                                    .foregroundColor(.white.opacity(0.78))
+                                    .padding(4)
+                                Spacer()
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.85))
+                                    .padding(5)
+                                    .background(Circle().fill(Color.black.opacity(0.45)))
+                                    .padding(4)
+                            }
+                        }
+                        .allowsHitTesting(false)
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let loc): hoverPoint = loc
+                    case .ended: hoverPoint = nil
+                    }
+                }
+                .onTapGesture {
+                    if allowExpand { model.expandedReport = r }
+                }
             }
-            .frame(height: 200)
+            .frame(height: height)
+
+            if showTimeAxis {
+                HStack {
+                    ForEach(0...5, id: \.self) { i in
+                        Text(fmtTime(r.duration * Double(i) / 5.0))
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(.secondary)
+                        if i < 5 { Spacer() }
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
         }
-        .overlay(alignment: .bottomLeading) { Text(L10n.specCaption(lang, nyq: nyq)).font(.system(size: 9)).foregroundColor(.white.opacity(0.7)).padding(4) }
+    }
+}
+
+struct SpectrogramSheetView: View {
+    let r: AudioReport
+    let lang: AppLanguage
+    let onClose: () -> Void
+
+    private var colorBarGradient: LinearGradient {
+        LinearGradient(
+            stops: Analyzer.stops.reversed().map { stop in
+                Gradient.Stop(color: Color(red: Double(stop.1.0), green: Double(stop.1.1), blue: Double(stop.1.2)),
+                              location: CGFloat(1.0 - stop.0))
+            },
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(r.fileName).font(.headline).lineLimit(1).truncationMode(.middle)
+                    Text(String(format: "%@ / %@ · %g kHz · %@", r.container, r.codec, r.sampleRate / 1000, fmtTime(r.duration)))
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                Spacer()
+                Button(L10n.close(lang)) { onClose() }
+                    .keyboardShortcut(.cancelAction)
+            }
+
+            HStack(alignment: .top, spacing: 10) {
+                SpectrogramView(r: r, lang: lang, height: 420, allowExpand: false, showTimeAxis: true)
+                VStack(spacing: 4) {
+                    Text("-10").font(.system(size: 9, design: .monospaced)).foregroundColor(.secondary)
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(colorBarGradient)
+                        .frame(width: 14, height: 382)
+                    Text("-130").font(.system(size: 9, design: .monospaced)).foregroundColor(.secondary)
+                    Text("dB").font(.system(size: 9)).foregroundColor(.secondary)
+                }
+            }
+            Text(lang == .en
+                 ? "Move mouse over the spectrogram to inspect exact time, frequency (kHz), and level (dBFS)."
+                 : "移動滑鼠到頻譜圖上，可即時檢視精準時間、頻率 (kHz) 與能量 (dBFS)。")
+                .font(.caption).foregroundColor(.secondary)
+        }
+        .padding(18)
+        .frame(minWidth: 860, minHeight: 540)
     }
 }
 

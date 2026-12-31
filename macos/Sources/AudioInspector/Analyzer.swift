@@ -8,13 +8,15 @@ enum AppLanguage: String {
 }
 
 enum Verdict {
-    case genuine, standard, fakeHiRes, lossyTranscode, lossyFormat
+    case genuine, standard, needsReview, fakeHiRes, lossyTranscode, lossyFormat
     func localizedTitle(_ lang: AppLanguage) -> String {
         switch (self, lang) {
         case (.genuine, .zh): return "看起來是真 Hi-Res"
         case (.genuine, .en): return "Likely Genuine Hi-Res"
         case (.standard, .zh): return "規格正常"
         case (.standard, .en): return "Normal Specs"
+        case (.needsReview, .zh): return "待人工確認"
+        case (.needsReview, .en): return "Needs Review"
         case (.fakeHiRes, .zh): return "疑似假 Hi-Res"
         case (.fakeHiRes, .en): return "Suspected Fake Hi-Res"
         case (.lossyTranscode, .zh): return "疑似有損來源轉檔"
@@ -28,6 +30,7 @@ enum Verdict {
         switch self {
         case .genuine: return "checkmark.seal.fill"
         case .standard: return "checkmark.circle.fill"
+        case .needsReview: return "questionmark.circle.fill"
         case .fakeHiRes: return "exclamationmark.triangle.fill"
         case .lossyTranscode: return "exclamationmark.triangle.fill"
         case .lossyFormat: return "info.circle.fill"
@@ -53,6 +56,7 @@ struct AudioReport {
     var verdict: Verdict
     var findings: [String]
     var bandsDB: [Float]          // 256 bands, average spectrum
+    var spectrogramCols: [[Float]] = [] // time x 256 bands (dBFS) for hover readout & zoom
     var spectrogram: CGImage?
     var tags: [(String, String)] = []
     var tagEntries: [TagEntry] = []
@@ -60,6 +64,11 @@ struct AudioReport {
     var canWriteTags: Bool = false
     var lossy: Bool = false
     var fullBand: Bool = false
+    var gentleUpsample: Bool = false
+    var limitedBandwidthVintage: Bool = false
+    var ditherSuspect: Bool = false
+    var ultrasonicDropDB: Double? = nil
+    var noiseFloorDB: Double? = nil
 }
 
 enum AnalyzeErrorCode {
@@ -317,7 +326,31 @@ enum Analyzer {
                     findings.append("宣稱 \(d) bit，但實際只用到 \(e) bit（低位元全為 0）—— 16 bit 內容補零而成。")
                 }
             }
-            if !bad {
+            if r.gentleUpsample {
+                bad = true
+                let dropStr = r.ultrasonicDropDB.map { String(format: "%.0f", $0) } ?? "—"
+                if lang == .en {
+                    findings.append("No steep brickwall cliff, but energy above 22.5 kHz drops by ~\(dropStr) dB compared to 15–20 kHz — consistent with gentle-filter upsampling.")
+                } else {
+                    findings.append("雖無陡峭磚牆截止，但 22.5 kHz 以上能量較 15–20 kHz 劇降約 \(dropStr) dB —— 符合柔和濾波器升頻特徵。")
+                }
+            }
+            if r.ditherSuspect {
+                let nfStr = r.noiseFloorDB.map { String(format: "%.1f", $0) } ?? "−96"
+                if lang == .en {
+                    findings.append("Flat high-frequency noise floor near \(nfStr) dBFS (close to theoretical 16-bit dither level). Possible dithered 16-bit content saved as \(declared ?? 24)-bit.")
+                } else {
+                    findings.append("偵測到接近 \(nfStr) dBFS 的平坦高頻底噪（接近 16-bit 理論 dither 水準），可能是 16-bit 加 dither 後存成 \(declared ?? 24)-bit。")
+                }
+            }
+            if r.limitedBandwidthVintage && !bad {
+                if lang == .en {
+                    findings.append("High-frequency energy is naturally weak with no sharp artificial cutoff — likely a vintage or band-limited recording. Please verify with the spectrogram.")
+                } else {
+                    findings.append("高頻能量本身偏弱但無明顯人為磚牆截止，可能是老錄音或頻寬本來就有限的素材，建議點擊頻譜圖人工確認。")
+                }
+            }
+            if !bad && !r.limitedBandwidthVintage && !r.ditherSuspect {
                 if claimsHiRes {
                     if r.fullBand {
                         if lang == .en {
@@ -550,6 +583,52 @@ enum Analyzer {
         let peakDB: Double? = peak > 0 ? Double(20 * log10f(peak)) : nil
         let bitrate = Double(size) * 8 / duration / 1000
 
+        // Additional heuristic: gentle-filter upsampling & vintage band-limited detection
+        var gentleUpsample = false
+        var limitedVintage = false
+        var ultrasonicDropDB: Double? = nil
+        if !lossy && sr > 48000 {
+            func meanDB(fromHz loHz: Double, toHz hiHz: Double) -> Double? {
+                let i0 = max(0, min(bands - 1, Int(loHz / binHz)))
+                let i1 = max(i0, min(bands - 1, Int(hiHz / binHz)))
+                guard i1 >= i0 else { return nil }
+                var sum = 0.0
+                for i in i0...i1 { sum += Double(bandsDB[i]) }
+                return sum / Double(i1 - i0 + 1)
+            }
+            if let aud = meanDB(fromHz: 15000, toHz: 20000),
+               let ultra = meanDB(fromHz: 22500, toHz: min(nyq, 44000)) {
+                let drop = aud - ultra
+                ultrasonicDropDB = drop
+                if !hasCliff {
+                    if ultra < -105 && drop > 35 && aud > -85 {
+                        gentleUpsample = true
+                    } else if ultra < -100 && aud <= -85 {
+                        limitedVintage = true
+                    }
+                }
+            }
+        }
+
+        // Additional heuristic: flat noise floor matching 16-bit TPDF dither saved as 24-bit.
+        // In an 8192-pt Hann-windowed FFT, -96 dBFS broadband white noise sits near -126..-130 dBFS per bin.
+        var ditherSuspect = false
+        var noiseFloorDB: Double? = nil
+        if !lossy, let d = declared, d >= 24, let e = effBits, e > 16 {
+            let startB = max(0, Int(Double(bands) * 0.85))
+            let tail = Array(bandsDB[startB..<bands]).map { Double($0) }
+            if !tail.isEmpty {
+                let mean = tail.reduce(0, +) / Double(tail.count)
+                let variance = tail.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(tail.count)
+                let stdDev = sqrt(variance)
+                // Report approximate broadband equivalent floor (~ +36 dB for N/2=4096 bins)
+                noiseFloorDB = mean + 10.0 * log10(Double(half))
+                if mean > -130.5 && mean < -122.0 && stdDev < 1.8 && (sr <= 48000 || (ultrasonicDropDB ?? 0) < 15) {
+                    ditherSuspect = true
+                }
+            }
+        }
+
         // verdict
         var verdict: Verdict = .standard
         let claimsHiRes = sr > 48000 || (declared ?? 0) >= 24
@@ -563,13 +642,20 @@ enum Analyzer {
             if cutoff < 20800 && (slope ?? 0) > 18 {
                 bad = true
             }
+            if gentleUpsample {
+                bad = true
+            }
             if let d = declared, d >= 24, let e = effBits, e <= 16 {
                 bad = true
             }
             if !bad {
-                verdict = claimsHiRes ? .genuine : .standard
+                if limitedVintage || ditherSuspect {
+                    verdict = .needsReview
+                } else {
+                    verdict = claimsHiRes ? .genuine : .standard
+                }
             } else {
-                verdict = (claimsHiRes && ((sr > 48000 && cutoff < 23000) || (declared ?? 0) >= 24 && (effBits ?? 24) <= 16)) ? .fakeHiRes : .lossyTranscode
+                verdict = (claimsHiRes && ((sr > 48000 && cutoff < 23000) || gentleUpsample || ((declared ?? 0) >= 24 && (effBits ?? 24) <= 16))) ? .fakeHiRes : .lossyTranscode
             }
         }
 
@@ -578,15 +664,20 @@ enum Analyzer {
         let extLower = url.pathExtension.lowercased()
         let canWriteTags = (extLower == "flac" || extLower == "mp3")
         // spectrogram image
-        let img = makeSpectrogram(columns: allCols.count > 0 ? allCols : columns)
+        let specCols = allCols.count > 0 ? allCols : columns
+        let img = makeSpectrogram(columns: specCols)
 
         var report = AudioReport(fileName: url.lastPathComponent, path: url.path, container: ext, codec: codec,
                                  sampleRate: sr, channels: ch, declaredBits: declared, effectiveBits: effBits,
                                  duration: duration, fileSize: size, bitrateKbps: bitrate, peakDB: peakDB,
                                  cutoffHz: cutoff, cutoffSlopeDB: slope, verdict: verdict, findings: [],
-                                 bandsDB: bandsDB, spectrogram: img, tags: tags, tagEntries: tagEntries,
+                                 bandsDB: bandsDB, spectrogramCols: specCols, spectrogram: img,
+                                 tags: tags, tagEntries: tagEntries,
                                  tagSuspect: tagEntries.contains { $0.isGarbled },
-                                 canWriteTags: canWriteTags, lossy: lossy, fullBand: fullBand)
+                                 canWriteTags: canWriteTags, lossy: lossy, fullBand: fullBand,
+                                 gentleUpsample: gentleUpsample, limitedBandwidthVintage: limitedVintage,
+                                 ditherSuspect: ditherSuspect, ultrasonicDropDB: ultrasonicDropDB,
+                                 noiseFloorDB: noiseFloorDB)
         report.findings = formatFindings(for: report, lang: .zh)
         return report
     }
