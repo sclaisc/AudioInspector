@@ -89,6 +89,7 @@ pub struct InspectorApp {
     confirm: Option<PendingConfirm>,
     zoomed_item: Option<u64>,
     zoom_maximized: bool,
+    zoom_maximized_parent: bool,
     copied_notice: Option<(String, std::time::Instant)>,
 }
 
@@ -110,6 +111,7 @@ impl InspectorApp {
             confirm: None,
             zoomed_item: None,
             zoom_maximized: false,
+            zoom_maximized_parent: false,
             copied_notice: None,
         };
         app.apply_theme(&cc.egui_ctx);
@@ -628,7 +630,25 @@ impl eframe::App for InspectorApp {
                                         .on_hover_text(max_tip)
                                         .clicked()
                                     {
-                                        self.zoom_maximized = !self.zoom_maximized;
+                                        if !self.zoom_maximized {
+                                            let already_max = ctx
+                                                .input(|i| i.viewport().maximized.unwrap_or(false));
+                                            if !already_max {
+                                                self.zoom_maximized_parent = true;
+                                                ctx.send_viewport_cmd(
+                                                    egui::ViewportCommand::Maximized(true),
+                                                );
+                                            }
+                                            self.zoom_maximized = true;
+                                        } else {
+                                            if self.zoom_maximized_parent {
+                                                ctx.send_viewport_cmd(
+                                                    egui::ViewportCommand::Maximized(false),
+                                                );
+                                                self.zoom_maximized_parent = false;
+                                            }
+                                            self.zoom_maximized = false;
+                                        }
                                     }
 
                                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -655,6 +675,10 @@ impl eframe::App for InspectorApp {
             }
         }
         if close_zoom {
+            if self.zoom_maximized_parent {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+                self.zoom_maximized_parent = false;
+            }
             self.zoomed_item = None;
             self.zoom_maximized = false;
         }
