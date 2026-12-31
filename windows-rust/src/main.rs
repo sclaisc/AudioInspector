@@ -86,13 +86,77 @@ fn main() {
             .show();
     }));
 
-    // Launch native GUI (uses wgpu: DX12/Vulkan/Metal with automatic software fallback on RDP)
+    // Launch native GUI (uses wgpu: prefers hardware GPU, falls back to software WARP on RDP)
+    use eframe::{egui_wgpu, wgpu};
+    use std::sync::Arc;
+
+    let mut wgpu_options = egui_wgpu::WgpuConfiguration::default();
+    let mut create_new = egui_wgpu::WgpuSetupCreateNew::default();
+    create_new.instance_descriptor.backends =
+        wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL);
+    create_new.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+        let mut candidates: Vec<&wgpu::Adapter> = adapters
+            .iter()
+            .filter(|a| match surface {
+                Some(s) => a.is_surface_supported(s),
+                None => true,
+            })
+            .collect();
+
+        let adapter_rank = |a: &wgpu::Adapter| -> (u8, u8) {
+            let info = a.get_info();
+            let dev_rank = match info.device_type {
+                wgpu::DeviceType::DiscreteGpu => 0,
+                wgpu::DeviceType::IntegratedGpu => 1,
+                wgpu::DeviceType::VirtualGpu => 2,
+                wgpu::DeviceType::Cpu => 3, // Windows WARP software renderer (fixes RDP)
+                wgpu::DeviceType::Other => 4,
+            };
+            let backend_rank = match info.backend {
+                wgpu::Backend::Metal => 0,
+                wgpu::Backend::Dx12 => 1,
+                wgpu::Backend::Vulkan => 2,
+                wgpu::Backend::Gl => 3,
+                _ => 4,
+            };
+            (dev_rank, backend_rank)
+        };
+
+        candidates.sort_by_key(|a| adapter_rank(a));
+        if let Some(best) = candidates.first() {
+            return Ok((*best).clone());
+        }
+
+        let details: Vec<String> = adapters
+            .iter()
+            .map(|a| {
+                let info = a.get_info();
+                let compat = surface.map(|s| a.is_surface_supported(s));
+                format!(
+                    "- {} ({:?}, {:?}, surface_supported={:?})",
+                    info.name, info.backend, info.device_type, compat
+                )
+            })
+            .collect();
+        Err(format!(
+            "No compatible wgpu adapter found. Enumerated {} adapter(s):\n{}",
+            adapters.len(),
+            if details.is_empty() {
+                "  (none)".to_string()
+            } else {
+                details.join("\n")
+            }
+        ))
+    }));
+    wgpu_options.wgpu_setup = egui_wgpu::WgpuSetup::CreateNew(create_new);
+
     let opts = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([860.0, 680.0])
             .with_min_inner_size([680.0, 520.0])
             .with_title("Audio Inspector")
             .with_drag_and_drop(true),
+        wgpu_options,
         ..Default::default()
     };
     if let Err(err) = eframe::run_native(

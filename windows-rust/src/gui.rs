@@ -12,7 +12,7 @@ use std::thread;
 
 use eframe::egui::{
     self, Align, Color32, ColorImage, FontData, FontDefinitions, FontFamily,
-    FontId, Layout, Pos2, Rect, RichText, Rounding, Sense, Stroke, TextureHandle, TextureOptions,
+    FontId, Layout, Pos2, Rect, RichText, CornerRadius, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions,
     Vec2, Visuals,
 };
 
@@ -376,13 +376,14 @@ impl eframe::App for InspectorApp {
                 };
                 ui.painter().rect_stroke(
                     avail,
-                    Rounding::same(14.0),
+                    CornerRadius::same(14),
                     Stroke::new(2.0, stroke_color),
+                    StrokeKind::Inside,
                 );
                 if hovering_files {
                     ui.painter().rect_filled(
                         avail,
-                        Rounding::same(14.0),
+                        CornerRadius::same(14),
                         Color32::from_rgba_unmultiplied(100, 149, 237, 25),
                     );
                 }
@@ -450,8 +451,8 @@ impl eframe::App for InspectorApp {
                     ui.add_space(6.0);
                     for item in &mut self.items {
                         egui::Frame::group(ui.style())
-                            .rounding(Rounding::same(10.0))
-                            .inner_margin(egui::Margin::same(12.0))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(egui::Margin::same(12))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 match &mut item.state {
@@ -629,10 +630,10 @@ fn render_report_card(
                 (Verdict::LossyFormat, Lang::En) => "Lossy Format",
                 (v, Lang::Zh) => v.title_zh(),
             };
-            egui::Frame::none()
+            egui::Frame::NONE
                 .fill(v_color.linear_multiply(0.18))
-                .rounding(Rounding::same(12.0))
-                .inner_margin(egui::Margin::symmetric(10.0, 4.0))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(egui::Margin::symmetric(10, 4))
                 .show(ui, |ui| {
                     ui.colored_label(v_color, RichText::new(v_title).strong().small());
                 });
@@ -727,10 +728,10 @@ fn render_report_card(
     } else {
         Color32::from_rgba_unmultiplied(128, 128, 128, 18)
     };
-    egui::Frame::none()
+    egui::Frame::NONE
         .fill(bg)
-        .rounding(Rounding::same(8.0))
-        .inner_margin(egui::Margin::same(8.0))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -931,7 +932,7 @@ fn render_spectrogram(
             Color32::WHITE,
         );
     } else {
-        painter.rect_filled(rect, Rounding::same(6.0), Color32::from_rgb(12, 8, 22));
+        painter.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(12, 8, 22));
     }
 
     let nyq = r.sample_rate / 2.0 / 1000.0;
@@ -1021,7 +1022,7 @@ fn render_spectrogram(
             Pos2::new(tx, (pos.y - galley.size().y - 10.0).max(rect.top() + 2.0))
         };
         let bg_rect = Rect::from_min_size(box_pos, galley.size() + Vec2::new(10.0, 6.0));
-        painter.rect_filled(bg_rect, Rounding::same(4.0), Color32::from_rgba_unmultiplied(0, 0, 0, 200));
+        painter.rect_filled(bg_rect, CornerRadius::same(4), Color32::from_rgba_unmultiplied(0, 0, 0, 200));
         painter.galley(box_pos + Vec2::new(5.0, 3.0), galley, Color32::WHITE);
     }
 
@@ -1226,7 +1227,7 @@ fn install_system_cjk_font(ctx: &egui::Context) {
             let mut fonts = FontDefinitions::default();
             fonts
                 .font_data
-                .insert("cjk".to_owned(), FontData::from_owned(bytes));
+                .insert("cjk".to_owned(), Arc::new(FontData::from_owned(bytes)));
             fonts
                 .families
                 .entry(FontFamily::Proportional)
