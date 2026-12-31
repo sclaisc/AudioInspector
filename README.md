@@ -25,6 +25,8 @@ A cross-platform audio specification & fake Hi-Res inspection tool for macOS and
   / Interactive spectrogram with hover crosshair (`m:ss · kHz · dBFS`), click-to-zoom modal (top-right maximize/restore/close & `Esc` on Windows), and a `CD 22.05k` reference line for Hi-Res files
 - 內嵌標籤讀取、亂碼（Mojibake）偵測重解預覽與無損寫回（FLAC / MP3，預設另存新檔、可選覆蓋原檔）
   / Embedded tag viewer, mojibake re-decoding preview, and lossless write-back (FLAC / MP3; defaults to Save New Copy with optional Overwrite)
+  <img width="645" height="471" alt="image" src="https://github.com/user-attachments/assets/b2682fe8-f667-47bc-ac92-91852b56155a" />
+
 - 啟發式判斷：真 Hi-Res、規格正常、待人工確認（老錄音自然頻寬有限）、疑似假 Hi-Res（陡峭截斷／柔和濾波升頻／16-bit 補零／假 dither）、疑似有損來源轉檔、有損格式
   / Heuristic verdict: genuine Hi-Res, normal specs, needs review (naturally band-limited vintage recordings), suspected fake Hi-Res (brickwall / gentle-filter upsampling / zero-padded 16-bit / fake dither), suspected lossy transcode, or lossy format
 - Light / Dark 深淺色模式切換（自動記憶偏好設定；Windows 同步標題列、macOS 同步系統外觀）
