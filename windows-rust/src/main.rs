@@ -150,12 +150,17 @@ fn main() {
     }));
     wgpu_options.wgpu_setup = egui_wgpu::WgpuSetup::CreateNew(create_new);
 
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_inner_size([860.0, 680.0])
+        .with_min_inner_size([680.0, 520.0])
+        .with_title("Audio Inspector")
+        .with_drag_and_drop(true);
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/app_icon.png")) {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
+
     let opts = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([860.0, 680.0])
-            .with_min_inner_size([680.0, 520.0])
-            .with_title("Audio Inspector")
-            .with_drag_and_drop(true),
+        viewport,
         wgpu_options,
         ..Default::default()
     };

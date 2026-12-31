@@ -13,6 +13,9 @@ rfd = "0.15"
 # DirectX 12 on Windows (supports hardware GPUs AND the WARP software adapter on RDP).
 wgpu = { version = "24", default-features = false, features = ["dx12", "wgsl"] }
 
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
+
 [profile.release]
 opt-level = "z"
 lto = true
