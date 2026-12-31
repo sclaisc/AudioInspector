@@ -701,20 +701,25 @@ fn render_report_card(
         ));
     }
 
-    egui::Grid::new(format!("specs_{item_id}"))
-        .num_columns(5)
-        .spacing([20.0, 6.0])
-        .show(ui, |ui| {
-            for (i, (k, v)) in specs.iter().enumerate() {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(*k).small().weak());
-                    ui.label(RichText::new(v).strong());
+    for (row_idx, chunk) in specs.chunks(5).enumerate() {
+        if row_idx > 0 {
+            ui.add_space(8.0);
+        }
+        ui.columns(5, |cols| {
+            for (i, (k, v)) in chunk.iter().enumerate() {
+                cols[i].vertical(|ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(*k).small().weak())
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                    );
+                    ui.add(
+                        egui::Label::new(RichText::new(v).strong())
+                            .wrap_mode(egui::TextWrapMode::Extend),
+                    );
                 });
-                if (i + 1) % 5 == 0 {
-                    ui.end_row();
-                }
             }
         });
+    }
 
     ui.add_space(6.0);
 
