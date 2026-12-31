@@ -139,7 +139,7 @@ final class Model: ObservableObject {
                 } else if ext == "mp3" {
                     outputURL = try ID3TagTool.writeTags(url: url, updates: updates, mode: mode)
                 } else {
-                    throw MetadataWriteError.ioFailed("Unsupported format for tag write-back: \(ext)")
+                    throw MetadataWriteError.coreFailed("Unsupported format for tag write-back: \(ext)")
                 }
 
                 let refreshed = mode == .overwrite ? Analyzer.readTagEntries(url: url) : nil

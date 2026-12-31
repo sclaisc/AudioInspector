@@ -1,7 +1,22 @@
 #!/bin/bash
 set -e
 cd "$(dirname "$0")"
-mkdir -p .build/release && swiftc -module-cache-path .build/mc -O -parse-as-library -target arm64-apple-macos13.0 Sources/AudioInspector/*.swift -o .build/release/AudioInspector
+
+echo "Building shared Rust core..."
+cargo build --release --lib --manifest-path ../core/Cargo.toml
+
+mkdir -p .build/release
+swiftc \
+  -module-cache-path .build/mc \
+  -O \
+  -parse-as-library \
+  -target arm64-apple-macos13.0 \
+  -import-objc-header ../core/include/audio_inspector_core.h \
+  Sources/AudioInspector/RustCoreBridge.swift \
+  Sources/AudioInspector/App.swift \
+  ../core/target/release/libaudio_inspector_core.a \
+  -o .build/release/AudioInspector
+
 APP="AudioInspector.app"
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS"
 cp .build/release/AudioInspector "$APP/Contents/MacOS/"
@@ -16,7 +31,7 @@ cat > "$APP/Contents/Info.plist" <<'P'
 <key>CFBundleExecutable</key><string>AudioInspector</string>
 <key>CFBundleIconFile</key><string>AppIcon</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleShortVersionString</key><string>1.2.0</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

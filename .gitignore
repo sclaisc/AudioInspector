@@ -13,6 +13,8 @@ windows/.venv/
 windows/dist/
 windows/build/
 windows/*.spec
+windows-rust/target/
+core/target/
 __pycache__/
 *.py[cod]
 
